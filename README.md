@@ -3,12 +3,16 @@
 [English](README.en.md)
 
 安卓文件传输是一款通过 USB 管理 Android 设备文件的原生 macOS应用，旨在针对即将到来的macOS28不再支持rosetta的旧版应用。
+
 应用特色为实现原生finder相同的UI操作逻辑，更为现代化的UI和操作，也可通过 File Provider 在访达中访问设备的共享存储。
+
 另外添加了对于文件快速预览、视频流式加载、android设备内部文件之间移动管理的支持。
-纯vibe coding应用，多语言支持机器翻译，缺失功能可以fork后自己添加或提交建议。喜欢或有帮助可以点star。
+
 
 暂时没有添加自带adb，需要通过homebrew安装后使用。
 初期版本可能存在大量bug，欢迎提交issue。
+
+纯vibe coding应用，多语言支持机器翻译，缺失功能可以fork后自己添加或提交建议。喜欢或有帮助可以点star。
 
 ## 主要功能
 
