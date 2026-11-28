@@ -56,9 +56,31 @@ final class BrowserModel: ObservableObject {
         var files: [AndroidFile]
     }
 
+    struct FavoriteFolder: Codable, Identifiable {
+        struct ID: Hashable {
+            let serial: String
+            let path: Data
+        }
+
+        let deviceSerial: String
+        let deviceName: String
+        var components: [String]
+
+        var id: ID { ID(serial: deviceSerial, path: Data(components.joined(separator: "/").utf8)) }
+        var title: String { components.last ?? "内部共享存储" }
+        var path: String { (["/sdcard"] + components).joined(separator: "/") }
+
+        func isInside(_ folder: DeviceFolder) -> Bool {
+            deviceSerial == folder.deviceID.serial
+                && components.starts(with: folder.components, by: { $0.utf8.elementsEqual($1.utf8) })
+        }
+    }
+
+    private static let favoritesKey = "favoriteFolders"
     private let adb = ADB()
     private let finderProvider = FinderProvider()
     @Published private(set) var devices: [AndroidDevice] = []
+    @Published private(set) var favorites: [FavoriteFolder] = []
     @Published private(set) var folder: DeviceFolder?
     @Published private(set) var listingError: String?
     @Published private(set) var connectionError: String?
@@ -98,6 +120,13 @@ final class BrowserModel: ObservableObject {
     private var monitor: Task<Void, Never>?
     private var conflictContinuation: CheckedContinuation<Decision, Never>?
     private var pendingDecision: Decision = .skip
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.favoritesKey),
+           let saved = try? JSONDecoder().decode([FavoriteFolder].self, from: data) {
+            favorites = saved
+        }
+    }
 
     var canUpload: Bool {
         folder != nil && transfer == nil && !receivingFiles && !loading && listingError == nil
@@ -174,9 +203,71 @@ final class BrowserModel: ObservableObject {
     }
 
     private func resetNavigation(to destination: DeviceFolder?) {
-        navigationPath.removeAll()
+        navigationPath = if let destination, !destination.components.isEmpty { [destination] } else { [] }
         forwardHistory.removeAll()
         show(destination)
+    }
+
+    func favoriteFolder(for ids: Set<AndroidFile.ID>) -> FavoriteFolder? {
+        guard let folder, let item = singleItem(ids), item.kind == .folder,
+              let device = devices.first(where: { $0.id == folder.deviceID }) else { return nil }
+        return FavoriteFolder(deviceSerial: device.id.serial, deviceName: device.name, components: folder.components + [item.name])
+    }
+
+    func isFavorite(_ favorite: FavoriteFolder) -> Bool {
+        favorites.contains { $0.id == favorite.id }
+    }
+
+    func toggleFavorite(_ favorite: FavoriteFolder) {
+        if isFavorite(favorite) {
+            removeFavorite(favorite)
+        } else {
+            saveFavorites(favorites + [favorite])
+        }
+    }
+
+    func removeFavorite(_ favorite: FavoriteFolder) {
+        saveFavorites(favorites.filter { $0.id != favorite.id })
+    }
+
+    func favoriteDevice(_ favorite: FavoriteFolder) -> AndroidDevice? {
+        let matches = devices.filter { $0.id.serial == favorite.deviceSerial && $0.isReady }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    func openFavorite(_ favorite: FavoriteFolder) {
+        guard let device = favoriteDevice(favorite) else {
+            fileAccessError = "请确认设备“\(favorite.deviceName)”已连接并授权，且只有一台可用设备使用序列号 \(favorite.deviceSerial)。"
+            return
+        }
+        let destination = DeviceFolder(deviceID: device.id, components: favorite.components)
+        if destination == folder {
+            if listingError != nil { refresh() }
+        } else if folder?.deviceID == device.id {
+            navigate(to: destination)
+        } else {
+            resetNavigation(to: destination)
+        }
+    }
+
+    private func saveFavorites(_ updated: [FavoriteFolder]) {
+        guard let data = try? JSONEncoder().encode(updated) else { return }
+        UserDefaults.standard.set(data, forKey: Self.favoritesKey)
+        favorites = updated
+    }
+
+    private func updateFavorites(inside oldFolder: DeviceFolder, movingTo newFolder: DeviceFolder? = nil) {
+        guard favorites.contains(where: { $0.isInside(oldFolder) }) else { return }
+        var seen: Set<FavoriteFolder.ID> = []
+        let updated = favorites.compactMap { favorite -> FavoriteFolder? in
+            var favorite = favorite
+            if favorite.isInside(oldFolder) {
+                guard let newFolder else { return nil }
+                favorite.components = newFolder.components + favorite.components.dropFirst(oldFolder.components.count)
+            }
+            return seen.insert(favorite.id).inserted ? favorite : nil
+        }
+        saveFavorites(updated)
     }
 
     private func singleItem(_ ids: Set<AndroidFile.ID>) -> AndroidFile? {
@@ -244,6 +335,9 @@ final class BrowserModel: ObservableObject {
             defer { renaming = false }
             do {
                 try await adb.rename(file.name, to: name, in: folder)
+                if file.kind == .folder {
+                    updateFavorites(inside: folder.child(file.name), movingTo: folder.child(name))
+                }
                 publishFinderChange(in: folder, updated: name.hasPrefix(".") ? [] : [name], removed: [file.name])
                 let renamed = AndroidFile(name: name, kind: file.kind, size: file.size, added: file.added)
                 if pendingMove?.source == folder, let index = pendingMove?.files.firstIndex(where: { $0.id == id }) {
@@ -448,6 +542,9 @@ final class BrowserModel: ObservableObject {
                 do {
                     try await adb.delete(file, in: source)
                     removed.append(file.name)
+                    if file.kind == .folder {
+                        updateFavorites(inside: source.child(file.name))
+                    }
                     if self.folder == source {
                         applyFileChanges(removing: [file.id], upserting: [])
                         selection.remove(file.id)

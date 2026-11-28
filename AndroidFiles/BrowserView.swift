@@ -117,8 +117,49 @@ struct BrowserView: View {
                     }
                 }
             }
+            if !model.favorites.isEmpty {
+                Section("收藏") {
+                    ForEach(model.favorites) { favorite in
+                        favoriteRow(favorite)
+                    }
+                }
+            }
         }
         .listStyle(.sidebar)
+    }
+
+    private func favoriteRow(_ favorite: BrowserModel.FavoriteFolder) -> some View {
+        let device = model.favoriteDevice(favorite)
+        return Button {
+            model.openFavorite(favorite)
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(favorite.title)
+                        .lineLimit(1)
+                    Text(device?.name ?? "\(favorite.deviceName) · 设备不可用")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(favorite.path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            } icon: {
+                Image(systemName: "folder")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(favorite.deviceSerial) · \(favorite.path)")
+        .contextMenu {
+            Button("取消收藏", systemImage: "star.slash") {
+                model.removeFavorite(favorite)
+            }
+        }
     }
 
     @ToolbarContentBuilder
@@ -302,6 +343,12 @@ struct BrowserView: View {
                     .disabled(renameID != nil || !model.canManageItems(ids))
                 Button("重命名", systemImage: "pencil") { _ = beginRename(ids) }
                     .disabled(model.renameableItem(ids) == nil)
+                if let favorite = model.favoriteFolder(for: ids) {
+                    let isFavorite = model.isFavorite(favorite)
+                    Button(isFavorite ? "取消收藏" : "收藏", systemImage: isFavorite ? "star.slash" : "star") {
+                        model.toggleFavorite(favorite)
+                    }
+                }
                 if model.containsOnlyFiles(ids) {
                     Button("移动至", systemImage: "arrow.right.to.line") { model.queueMove(ids) }
                         .disabled(!model.canUpload)
