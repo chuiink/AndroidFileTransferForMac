@@ -1,0 +1,331 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A0000000000000000000001C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000030 /* Assets.xcassets */; };
+		A0000000000000000000001B /* VideoPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000002F /* VideoPreview.swift */; };
+		A00000000000000000000011 /* AndroidFilesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000021 /* AndroidFilesApp.swift */; };
+		A00000000000000000000012 /* BrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000022 /* BrowserView.swift */; };
+		A00000000000000000000013 /* BrowserModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000023 /* BrowserModel.swift */; };
+		A00000000000000000000014 /* ADB.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000024 /* ADB.swift */; };
+		A00000000000000000000015 /* FinderTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000026; };
+		A00000000000000000000016 /* ProviderPaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000027; };
+		A00000000000000000000017 /* ProviderPaths.swift in Provider Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000027; };
+		A00000000000000000000018 /* FileProviderExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000028; };
+		A00000000000000000000019 /* ProviderADB.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000029; };
+		A0000000000000000000001A /* AndroidFilesProvider.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A0000000000000000000002A; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A00000000000000000000081 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000052; proxyType = 1; remoteGlobalIDString = A00000000000000000000053; remoteInfo = AndroidFilesProvider; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A00000000000000000000032 /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (A0000000000000000000001A, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		A00000000000000000000030 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A0000000000000000000002F /* VideoPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoPreview.swift; sourceTree = "<group>"; };
+		A00000000000000000000021 /* AndroidFilesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AndroidFilesApp.swift; sourceTree = "<group>"; };
+		A00000000000000000000022 /* BrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserView.swift; sourceTree = "<group>"; };
+		A00000000000000000000023 /* BrowserModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserModel.swift; sourceTree = "<group>"; };
+		A00000000000000000000024 /* ADB.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADB.swift; sourceTree = "<group>"; };
+		A00000000000000000000025 /* 安卓文件传输.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "安卓文件传输.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000026 /* FinderTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinderTransfer.swift; sourceTree = "<group>"; };
+		A00000000000000000000027 /* ProviderPaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderPaths.swift; sourceTree = "<group>"; };
+		A00000000000000000000028 /* FileProviderExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProviderExtension.swift; sourceTree = "<group>"; };
+		A00000000000000000000029 /* ProviderADB.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderADB.swift; sourceTree = "<group>"; };
+		A0000000000000000000002A /* AndroidFilesProvider.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = AndroidFilesProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A0000000000000000000002B /* App Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A0000000000000000000002C /* App Entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AndroidFiles.entitlements; sourceTree = "<group>"; };
+		A0000000000000000000002D /* Provider Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A0000000000000000000002E /* Provider Entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AndroidFilesProvider.entitlements; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A00000000000000000000031 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000033 /* Provider Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A00000000000000000000041 = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000042 /* AndroidFiles */,
+				A00000000000000000000044 /* AndroidFilesProvider */,
+				A00000000000000000000043 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000042 /* AndroidFiles */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000021 /* AndroidFilesApp.swift */,
+				A00000000000000000000022 /* BrowserView.swift */,
+				A00000000000000000000023 /* BrowserModel.swift */,
+				A00000000000000000000024 /* ADB.swift */,
+				A0000000000000000000002F /* VideoPreview.swift */,
+				A00000000000000000000026,
+				A00000000000000000000027,
+				A0000000000000000000002B,
+				A0000000000000000000002C,
+				A00000000000000000000030 /* Assets.xcassets */,
+			);
+			path = AndroidFiles;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000043 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000025 /* 安卓文件传输.app */,
+				A0000000000000000000002A,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000044 /* AndroidFilesProvider */ = {isa = PBXGroup; children = (A00000000000000000000028, A00000000000000000000029, A0000000000000000000002D, A0000000000000000000002E, ); path = AndroidFilesProvider; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A00000000000000000000051 /* Android Files */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000073 /* Build configuration list for PBXNativeTarget "Android Files" */;
+			buildPhases = (
+				A00000000000000000000061 /* Sources */,
+				A00000000000000000000031 /* Frameworks */,
+				A00000000000000000000063 /* Resources */,
+				A00000000000000000000032 /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A00000000000000000000082,
+			);
+			name = "Android Files";
+			productName = "安卓文件传输";
+			productReference = A00000000000000000000025 /* 安卓文件传输.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A00000000000000000000053 /* AndroidFilesProvider */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000077;
+			buildPhases = (A00000000000000000000062, A00000000000000000000033, );
+			buildRules = ();
+			dependencies = ();
+			name = AndroidFilesProvider;
+			productName = AndroidFilesProvider;
+			productReference = A0000000000000000000002A;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A00000000000000000000052 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = A00000000000000000000074 /* Build configuration list for PBXProject "AndroidFiles" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = A00000000000000000000041;
+			productRefGroup = A00000000000000000000043 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A00000000000000000000051 /* Android Files */,
+				A00000000000000000000053 /* AndroidFilesProvider */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A00000000000000000000063 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A0000000000000000000001C /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A00000000000000000000061 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A00000000000000000000011 /* AndroidFilesApp.swift in Sources */,
+				A00000000000000000000012 /* BrowserView.swift in Sources */,
+				A00000000000000000000013 /* BrowserModel.swift in Sources */,
+				A00000000000000000000014 /* ADB.swift in Sources */,
+				A0000000000000000000001B /* VideoPreview.swift in Sources */,
+				A00000000000000000000015,
+				A00000000000000000000016,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000062 /* Provider Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000017, A00000000000000000000018, A00000000000000000000019, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A00000000000000000000082 = {isa = PBXTargetDependency; target = A00000000000000000000053; targetProxy = A00000000000000000000081; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		A00000000000000000000071 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = AndroidFiles/AndroidFiles.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = U8XG3V2RT2;
+				INFOPLIST_FILE = AndroidFiles/Info.plist;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "安卓文件传输";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kenan.androidfiles;
+				EXECUTABLE_NAME = "Android Files";
+				PRODUCT_NAME = "安卓文件传输";
+			};
+			name = Debug;
+		};
+		A00000000000000000000072 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = AndroidFiles/AndroidFiles.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = U8XG3V2RT2;
+				INFOPLIST_FILE = AndroidFiles/Info.plist;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "安卓文件传输";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kenan.androidfiles;
+				EXECUTABLE_NAME = "Android Files";
+				PRODUCT_NAME = "安卓文件传输";
+			};
+			name = Release;
+		};
+		A00000000000000000000075 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				ONLY_ACTIVE_ARCH = NO;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A00000000000000000000076 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				ONLY_ACTIVE_ARCH = NO;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A00000000000000000000078 /* Provider Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = AndroidFilesProvider/AndroidFilesProvider.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = U8XG3V2RT2;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AndroidFilesProvider/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "安卓文件传输";
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", "@executable_path/../../../../Frameworks", );
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kenan.androidfiles.provider;
+				PRODUCT_NAME = AndroidFilesProvider;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		A00000000000000000000079 /* Provider Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = AndroidFilesProvider/AndroidFilesProvider.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = U8XG3V2RT2;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AndroidFilesProvider/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "安卓文件传输";
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/../Frameworks", "@executable_path/../../../../Frameworks", );
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kenan.androidfiles.provider;
+				PRODUCT_NAME = AndroidFilesProvider;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A00000000000000000000073 /* Build configuration list for PBXNativeTarget "Android Files" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000071 /* Debug */,
+				A00000000000000000000072 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000074 /* Build configuration list for PBXProject "AndroidFiles" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000075 /* Debug */,
+				A00000000000000000000076 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000077 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000078, A00000000000000000000079, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+	};
+	rootObject = A00000000000000000000052 /* Project object */;
+}

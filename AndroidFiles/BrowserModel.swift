@@ -1,0 +1,783 @@
+import AppKit
+import Combine
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct FileSort: SortComparator {
+    enum Field: String, CaseIterable {
+        case name = "名称", added = "添加日期", size = "大小", kind = "种类"
+    }
+
+    let field: Field
+    var order: SortOrder = .forward
+
+    func compare(_ lhs: AndroidFile, _ rhs: AndroidFile) -> ComparisonResult {
+        let result: ComparisonResult
+        switch field {
+        case .name: result = lhs.name.localizedStandardCompare(rhs.name)
+        case .added: result = compareValues(lhs.added ?? .distantPast, rhs.added ?? .distantPast)
+        case .size: result = compareValues(lhs.size ?? -1, rhs.size ?? -1)
+        case .kind: result = lhs.typeName.localizedStandardCompare(rhs.typeName)
+        }
+        if order == .forward || result == .orderedSame { return result }
+        return result == .orderedAscending ? .orderedDescending : .orderedAscending
+    }
+
+    private func compareValues<T: Comparable>(_ lhs: T, _ rhs: T) -> ComparisonResult {
+        if lhs == rhs { return .orderedSame }
+        return lhs < rhs ? .orderedAscending : .orderedDescending
+    }
+}
+
+@MainActor
+final class BrowserModel: ObservableObject {
+    struct Conflict: Identifiable {
+        let id = UUID()
+        let name: String
+        let folder: String
+        let canReplace: Bool
+    }
+
+    enum Decision {
+        case replace, skip, rename(String), keepBoth
+    }
+
+    struct Transfer {
+        enum Kind: String { case upload = "上传", move = "移动", download = "下载", delete = "删除" }
+
+        let kind: Kind
+        let completed: Int
+        let total: Int
+        let name: String
+    }
+
+    private struct PendingMove {
+        let source: DeviceFolder
+        var files: [AndroidFile]
+    }
+
+    private let adb = ADB()
+    private let finderProvider = FinderProvider()
+    @Published private(set) var devices: [AndroidDevice] = []
+    @Published private(set) var folder: DeviceFolder?
+    @Published private(set) var listingError: String?
+    @Published private(set) var connectionError: String?
+    @Published private(set) var loading = false
+    @Published private(set) var receivingFiles = false
+    @Published private(set) var transfer: Transfer?
+    @Published private(set) var transferSummary: String?
+    @Published private(set) var uploadScrollRequest = 0
+    @Published var transferError: String?
+    @Published private(set) var transferErrorTitle = "上传详情"
+    @Published private var pendingMove: PendingMove?
+    @Published var fileAccessError: String?
+    @Published private(set) var isPreviewing = false
+    @Published private(set) var fileAccessStatus: String?
+    @Published private(set) var preparingFiles = false
+    @Published var conflict: Conflict?
+    @Published var query = "" { didSet { selection.removeAll() } }
+    @Published var selection: Set<AndroidFile.ID> = []
+    @Published var sortOrder = [FileSort(field: .name)]
+    @Published private var files: [AndroidFile] = []
+    @Published private(set) var navigationPath: [DeviceFolder] = []
+
+    private var forwardHistory: [DeviceFolder] = []
+    private var listingTask: Task<Void, Never>?
+    private enum FileChange {
+        case remove, upsert(AndroidFile)
+    }
+
+    private var changesDuringListing: [AndroidFile.ID: FileChange]?
+    private var previewTask: Task<Void, Never>?
+    private var previewFiles: [AndroidFile.ID: URL] = [:]
+    private lazy var previewController = VideoPreviewController { [weak self] in self?.dismissPreview() }
+    private lazy var systemPreviewController = SystemPreviewController { [weak self] in self?.dismissPreview() }
+    @Published private var renaming = false
+    @Published private var creatingFolder = false
+    @Published private var choosingDownloadFolder = false
+    private var monitor: Task<Void, Never>?
+    private var conflictContinuation: CheckedContinuation<Decision, Never>?
+    private var pendingDecision: Decision = .skip
+
+    var canUpload: Bool {
+        folder != nil && transfer == nil && !receivingFiles && !loading && listingError == nil
+            && !renaming && !creatingFolder && !preparingFiles && !choosingDownloadFolder
+    }
+    var pendingMoveCount: Int { pendingMove?.files.count ?? 0 }
+    var canMove: Bool {
+        guard canUpload, !renaming, let folder, let pendingMove else { return false }
+        return folder.deviceID == pendingMove.source.deviceID && folder != pendingMove.source && !pendingMove.files.isEmpty
+    }
+    var canOpenSelection: Bool { canOpen(selection) }
+    var canCreateFolder: Bool { canUpload }
+    var rootFolder: DeviceFolder? { folder.map { DeviceFolder(deviceID: $0.deviceID) } }
+    var canGoBack: Bool { !navigationPath.isEmpty }
+    var canGoForward: Bool { !forwardHistory.isEmpty }
+
+    func canManageItems(_ ids: Set<AndroidFile.ID>) -> Bool {
+        canUpload && !ids.isEmpty && selectedItems(ids).count == ids.count
+    }
+
+    var rows: [AndroidFile] {
+        let matching = query.isEmpty ? files : files.filter { $0.name.localizedStandardContains(query) }
+        return matching.sorted { lhs, rhs in
+            for comparator in sortOrder {
+                let result = comparator.compare(lhs, rhs)
+                if result != .orderedSame { return result == .orderedAscending }
+            }
+            let comparison = lhs.name.localizedStandardCompare(rhs.name)
+            return comparison == .orderedSame ? lhs.id.lexicographicallyPrecedes(rhs.id) : comparison == .orderedAscending
+        }
+    }
+
+    func startMonitoring(onConnection: @escaping () -> Void) {
+        guard monitor == nil else { return }
+        monitor = Task { [weak self] in
+            var previous: [AndroidDevice] = []
+            while !Task.isCancelled {
+                do {
+                    guard let self else { return }
+                    let current = try await self.adb.devices()
+                    self.applyDevices(current)
+                    self.connectionError = nil
+                    let arrived = current.filter { device in
+                        guard let old = previous.first(where: { $0.id == device.id }) else { return true }
+                        return device.isReady && !old.isReady
+                    }
+                    for device in arrived where device.isReady {
+                        Task { _ = try? await self.finderProvider.manager(for: device) }
+                    }
+                    previous = current
+                    if !arrived.isEmpty { onConnection() }
+                } catch {
+                    self?.connectionError = error.localizedDescription
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func applyDevices(_ current: [AndroidDevice]) {
+        if devices != current { devices = current }
+        if let pendingMove, transfer?.kind != .move,
+           !current.contains(where: { $0.id == pendingMove.source.deviceID && $0.isReady }) {
+            self.pendingMove = nil
+        }
+        if let folder, current.contains(where: { $0.id == folder.deviceID && $0.isReady }) { return }
+        let root = current.first(where: \.isReady).map { DeviceFolder(deviceID: $0.id) }
+        if root != folder { resetNavigation(to: root) }
+    }
+
+    func selectDevice(_ id: AndroidDevice.Connection?) {
+        guard let id, folder?.deviceID != id, devices.contains(where: { $0.id == id && $0.isReady }) else { return }
+        resetNavigation(to: DeviceFolder(deviceID: id))
+    }
+
+    private func resetNavigation(to destination: DeviceFolder?) {
+        navigationPath.removeAll()
+        forwardHistory.removeAll()
+        show(destination)
+    }
+
+    private func singleItem(_ ids: Set<AndroidFile.ID>) -> AndroidFile? {
+        guard ids.count == 1 else { return nil }
+        return files.first { ids.contains($0.id) && ($0.kind == .file || $0.kind == .folder) }
+    }
+
+    func canOpen(_ ids: Set<AndroidFile.ID>) -> Bool {
+        guard transfer?.kind != .delete else { return false }
+        guard let item = singleItem(ids) else { return false }
+        return item.kind == .folder || !preparingFiles
+    }
+
+    func open(_ ids: Set<AndroidFile.ID>) {
+        guard canOpen(ids), let folder, let file = singleItem(ids) else { return }
+        if file.kind == .folder {
+            navigate(to: folder.child(file.name))
+            return
+        }
+        preparingFiles = true
+        transferSummary = nil
+        fileAccessStatus = "正在打开“\(file.name)”…"
+        Task {
+            defer {
+                preparingFiles = false
+                fileAccessStatus = nil
+            }
+            do {
+                guard let url = try await adb.stage([file], from: folder).first, NSWorkspace.shared.open(url) else {
+                    throw ADBError.failed("系统无法打开“\(file.name)”。")
+                }
+            } catch {
+                fileAccessError = error.localizedDescription
+            }
+        }
+    }
+
+    func createFolder() async -> AndroidFile.ID? {
+        guard canCreateFolder, let folder else { return nil }
+        creatingFolder = true
+        defer { creatingFolder = false }
+        do {
+            let name = try await adb.createFolder(in: folder)
+            publishFinderChange(in: folder, updated: [name])
+            guard self.folder == folder else { return nil }
+            let item = AndroidFile(name: name, kind: .folder, size: nil, added: Date())
+            if !query.isEmpty && !name.localizedStandardContains(query) { query = "" }
+            applyFileChanges(upserting: [item])
+            return item.id
+        } catch {
+            fileAccessError = error.localizedDescription
+            return nil
+        }
+    }
+
+    func renameableItem(_ ids: Set<AndroidFile.ID>) -> AndroidFile? {
+        guard canUpload else { return nil }
+        return singleItem(ids)
+    }
+
+    func rename(_ id: AndroidFile.ID, to name: String) {
+        guard let folder, let file = renameableItem([id]), !file.name.utf8.elementsEqual(name.utf8) else { return }
+        renaming = true
+        Task {
+            defer { renaming = false }
+            do {
+                try await adb.rename(file.name, to: name, in: folder)
+                publishFinderChange(in: folder, updated: name.hasPrefix(".") ? [] : [name], removed: [file.name])
+                let renamed = AndroidFile(name: name, kind: file.kind, size: file.size, added: file.added)
+                if pendingMove?.source == folder, let index = pendingMove?.files.firstIndex(where: { $0.id == id }) {
+                    pendingMove?.files[index] = renamed
+                }
+                guard self.folder == folder else { return }
+                let isVisible = !name.hasPrefix(".")
+                applyFileChanges(removing: [id], upserting: isVisible ? [renamed] : [])
+                if selection.contains(id) {
+                    var updatedSelection = selection
+                    updatedSelection.remove(id)
+                    if isVisible && (query.isEmpty || renamed.name.localizedStandardContains(query)) {
+                        updatedSelection.insert(renamed.id)
+                    }
+                    selection = updatedSelection
+                }
+            } catch {
+                fileAccessError = error.localizedDescription
+            }
+        }
+    }
+
+    func navigate(to destination: DeviceFolder) {
+        guard let folder, folder != destination, folder.deviceID == destination.deviceID else { return }
+        setNavigationPath(navigationPath + [destination])
+    }
+
+    func setNavigationPath(_ path: [DeviceFolder]) {
+        guard let rootFolder, path != navigationPath,
+              path.allSatisfy({ $0.deviceID == rootFolder.deviceID }) else { return }
+        if navigationPath.starts(with: path) {
+            forwardHistory.append(contentsOf: navigationPath.dropFirst(path.count).reversed())
+        } else {
+            forwardHistory.removeAll()
+        }
+        navigationPath = path
+        show(path.last ?? rootFolder)
+    }
+
+    func goBack() {
+        setNavigationPath(Array(navigationPath.dropLast()))
+    }
+
+    func goForward() {
+        guard let next = forwardHistory.popLast() else { return }
+        navigationPath.append(next)
+        show(next)
+    }
+
+    private func show(_ destination: DeviceFolder?) {
+        folder = destination
+        dismissPreview()
+        if !preparingFiles { fileAccessStatus = nil }
+        files = []
+        query = ""
+        refresh()
+    }
+
+    func refresh() {
+        listingTask?.cancel()
+        listingError = nil
+        loading = folder != nil
+        changesDuringListing = nil
+        guard let folder else { return }
+        changesDuringListing = [:]
+        listingTask = Task {
+            do {
+                let result = try await adb.contents(of: folder)
+                guard !Task.isCancelled else { return }
+                // A read started before a confirmed edit can return an older directory snapshot.
+                let changes = changesDuringListing ?? [:]
+                changesDuringListing = nil
+                files = merging(changes, into: result)
+                selection.formIntersection(files.map(\.id))
+                loading = false
+                guard files.contains(where: { $0.added == nil }),
+                      let dates = try? await adb.addedDates(in: folder), !Task.isCancelled,
+                      files.contains(where: { $0.added == nil && dates[$0.id] != nil }) else { return }
+                files = files.map { file in
+                    var file = file
+                    if file.added == nil { file.added = dates[file.id] }
+                    return file
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let hasConfirmedChanges = changesDuringListing?.isEmpty == false
+                changesDuringListing = nil
+                loading = false
+                guard !hasConfirmedChanges else { return }
+                files = []
+                selection.removeAll()
+                listingError = error.localizedDescription
+            }
+        }
+    }
+
+    private func applyFileChanges(removing removedIDs: Set<AndroidFile.ID> = [], upserting updated: [AndroidFile]) {
+        var changes = Dictionary(uniqueKeysWithValues: removedIDs.map { ($0, FileChange.remove) })
+        for file in updated { changes[file.id] = .upsert(file) }
+        changesDuringListing?.merge(changes, uniquingKeysWith: { _, newest in newest })
+        files = merging(changes, into: files)
+    }
+
+    private func merging(_ changes: [AndroidFile.ID: FileChange], into snapshot: [AndroidFile]) -> [AndroidFile] {
+        guard !changes.isEmpty else { return snapshot }
+        var remaining = changes
+        var result = snapshot.compactMap { file -> AndroidFile? in
+            switch remaining.removeValue(forKey: file.id) {
+            case .some(.upsert(let updated)): updated
+            case .some(.remove): nil
+            case .none: file
+            }
+        }
+        result.append(contentsOf: remaining.values.compactMap { change in
+            if case .upsert(let file) = change { return file }
+            return nil
+        })
+        return result
+    }
+
+    private func selectedItems(_ ids: Set<AndroidFile.ID>) -> [AndroidFile] {
+        rows.filter { ids.contains($0.id) && ($0.kind == .file || $0.kind == .folder) }
+    }
+
+    func showInFinder(_ device: AndroidDevice) {
+        Task {
+            do {
+                let manager = try await finderProvider.manager(for: device)
+                let root = try await manager.getUserVisibleURL(for: .rootContainer)
+                guard NSWorkspace.shared.open(root) else { throw CocoaError(.fileNoSuchFile) }
+            } catch {
+                fileAccessError = error.localizedDescription
+            }
+        }
+    }
+
+    private func publishFinderChange(in folder: DeviceFolder, updated: [String], removed: [String] = []) {
+        guard let device = devices.first(where: { $0.id == folder.deviceID && $0.isReady }) else { return }
+        let change = ProviderJournal.Change(
+            updated: updated.map { ProviderPath(components: folder.components + [$0]) },
+            removed: removed.map { ProviderPath(components: folder.components + [$0]) }
+        )
+        Task { await finderProvider.publish(change, device: device) }
+    }
+
+    func chooseDownloadLocation(for ids: Set<AndroidFile.ID>) {
+        guard canManageItems(ids), let folder, let window = NSApp.keyWindow else { return }
+        let items = selectedItems(ids)
+        let panel = NSOpenPanel()
+        panel.title = "选择下载保存位置"
+        panel.prompt = "下载"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        choosingDownloadFolder = true
+        panel.beginSheetModal(for: window) { result in
+            self.choosingDownloadFolder = false
+            guard result == .OK, let destination = panel.url, self.transfer == nil else { return }
+            self.beginDownload(items, from: folder, to: destination)
+        }
+    }
+
+    private func beginDownload(_ items: [AndroidFile], from source: DeviceFolder, to destination: URL) {
+        guard let first = items.first else { return }
+        transfer = Transfer(kind: .download, completed: 0, total: items.count, name: first.name)
+        transferSummary = nil
+        transferErrorTitle = "下载详情"
+        Task {
+            let accessing = destination.startAccessingSecurityScopedResource()
+            defer { if accessing { destination.stopAccessingSecurityScopedResource() } }
+            var downloaded = 0
+            var failures: [String] = []
+            for (index, file) in items.enumerated() {
+                transfer = Transfer(kind: .download, completed: index, total: items.count, name: file.name)
+                do {
+                    _ = try await adb.download(file, from: source, to: destination)
+                    downloaded += 1
+                } catch {
+                    failures.append("\(file.name)：\(error.localizedDescription)")
+                }
+            }
+            transfer = nil
+            transferSummary = "已下载 \(downloaded) 项至“\(destination.lastPathComponent)” · 失败 \(failures.count) 项"
+            if !failures.isEmpty { transferError = failures.joined(separator: "\n") }
+        }
+    }
+
+    func delete(_ ids: Set<AndroidFile.ID>) {
+        guard canManageItems(ids), let source = folder else { return }
+        let items = selectedItems(ids)
+        guard let first = items.first else { return }
+        dismissPreview()
+        transfer = Transfer(kind: .delete, completed: 0, total: items.count, name: first.name)
+        transferSummary = nil
+        transferErrorTitle = "删除详情"
+        Task {
+            var removed: [String] = []
+            var failures: [String] = []
+            for (index, file) in items.enumerated() {
+                transfer = Transfer(kind: .delete, completed: index, total: items.count, name: file.name)
+                do {
+                    try await adb.delete(file, in: source)
+                    removed.append(file.name)
+                    if self.folder == source {
+                        applyFileChanges(removing: [file.id], upserting: [])
+                        selection.remove(file.id)
+                        previewFiles.removeValue(forKey: file.id)
+                    }
+                    if pendingMove?.source == source {
+                        pendingMove?.files.removeAll { $0.id == file.id }
+                        if pendingMove?.files.isEmpty == true { pendingMove = nil }
+                    }
+                } catch {
+                    failures.append("\(file.name)：\(error.localizedDescription)")
+                }
+            }
+            if !removed.isEmpty { publishFinderChange(in: source, updated: [], removed: removed) }
+            transfer = nil
+            transferSummary = "已删除 \(removed.count) 项 · 失败 \(failures.count) 项"
+            if !failures.isEmpty { transferError = failures.joined(separator: "\n") }
+        }
+    }
+
+    func previewSelection() -> Bool {
+        guard NSApp.isActive else { return false }
+        if isPreviewing {
+            dismissPreview()
+            return true
+        }
+        guard let folder, let file = singleItem(selection), file.kind == .file else { return false }
+        loadPreview(file, in: folder)
+        return true
+    }
+
+    func movePreview(by offset: Int, isRepeating: Bool) {
+        guard NSApp.isActive, isPreviewing, !isRepeating || previewTask == nil,
+              let folder, let selected = selection.first else { return }
+        let previewable = rows.filter { $0.kind == .file }
+        guard let index = previewable.firstIndex(where: { $0.id == selected }),
+              previewable.indices.contains(index + offset) else { return }
+        let file = previewable[index + offset]
+        selection = [file.id]
+        loadPreview(file, in: folder)
+    }
+
+    func dismissPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        previewFiles.removeAll()
+        isPreviewing = false
+        systemPreviewController.close()
+        previewController.close()
+    }
+
+    func isPreviewWindow(_ window: NSWindow) -> Bool { previewController.owns(window) }
+
+    private func loadPreview(_ file: AndroidFile, in folder: DeviceFolder) {
+        guard NSApp.isActive else { return }
+        previewTask?.cancel()
+        previewTask = nil
+        isPreviewing = true
+        let isVideo = VideoPreviewSource.shouldStream(file)
+        if isVideo {
+            systemPreviewController.close()
+            previewController.showLoading(name: file.name)
+        } else {
+            previewController.close()
+        }
+        if let url = previewFiles[file.id] {
+            do { try systemPreviewController.show(url) }
+            catch { dismissPreview(); fileAccessError = error.localizedDescription }
+            return
+        }
+        previewTask = Task {
+            defer { if !Task.isCancelled { previewTask = nil } }
+            do {
+                if isVideo {
+                    let source = try await VideoPreviewSource.open(file, in: folder)
+                    guard !Task.isCancelled, isPreviewing, self.folder == folder, selection == [file.id] else { return }
+                    guard NSApp.isActive else { dismissPreview(); return }
+                    try previewController.showVideo(source)
+                    return
+                }
+                guard let url = try await adb.stage([file], from: folder).first,
+                      !Task.isCancelled, isPreviewing, self.folder == folder, selection == [file.id] else { return }
+                guard NSApp.isActive else { dismissPreview(); return }
+                previewFiles[file.id] = url
+                try systemPreviewController.show(url)
+            } catch {
+                if !Task.isCancelled, isPreviewing, self.folder == folder, selection == [file.id] {
+                    if isVideo {
+                        previewController.showError(error.localizedDescription)
+                    } else {
+                        dismissPreview()
+                        fileAccessError = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+
+    func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
+        receiveLocalFiles(providers, fromPaste: false)
+    }
+
+    func acceptPaste(_ providers: [NSItemProvider]) {
+        _ = receiveLocalFiles(providers, fromPaste: true)
+    }
+
+    private func receiveLocalFiles(_ providers: [NSItemProvider], fromPaste: Bool) -> Bool {
+        guard canUpload, let folder else { return false }
+        let candidates = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !candidates.isEmpty else { return false }
+        receivingFiles = true
+        let group = DispatchGroup()
+        var urls: [Int: URL] = [:]
+        for (index, provider) in candidates.enumerated() {
+            group.enter()
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                let url = data.flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                DispatchQueue.main.async {
+                    if let url, url.isFileURL { urls[index] = url }
+                    group.leave()
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            self.receivingFiles = false
+            let received = urls.keys.sorted().compactMap { urls[$0] }
+            if fromPaste {
+                let files = received.filter {
+                    (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                }
+                guard !files.isEmpty else { return }
+                self.beginUpload(files, to: folder)
+                return
+            }
+            self.beginUpload(received, to: folder, unreadableCount: providers.count - received.count)
+        }
+        return true
+    }
+
+    func chooseFiles() {
+        guard canUpload, let folder, let window = NSApp.keyWindow else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择要上传的文件"
+        panel.prompt = "上传"
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.beginSheetModal(for: window) { result in
+            if result == .OK { self.beginUpload(panel.urls, to: folder) }
+        }
+    }
+
+    func containsOnlyFiles(_ ids: Set<AndroidFile.ID>) -> Bool {
+        !ids.isEmpty && files.filter { ids.contains($0.id) && $0.kind == .file }.count == ids.count
+    }
+
+    func queueMove(_ ids: Set<AndroidFile.ID>) {
+        guard canUpload, let folder, containsOnlyFiles(ids) else { return }
+        pendingMove = PendingMove(source: folder, files: files.filter { ids.contains($0.id) })
+        transferSummary = nil
+    }
+
+    func movePendingFiles() {
+        guard canMove, let target = folder, let queued = pendingMove, let first = queued.files.first else { return }
+        transfer = Transfer(kind: .move, completed: 0, total: queued.files.count, name: first.name)
+        transferSummary = nil
+        Task {
+            var moved: [(original: AndroidFile, destination: AndroidFile)] = []
+            var skipped = 0
+            var failed: [AndroidFile] = []
+            var failures: [String] = []
+            for (index, file) in queued.files.enumerated() {
+                transfer = Transfer(kind: .move, completed: index, total: queued.files.count, name: file.name)
+                do {
+                    let name = try await resolvePlacement(named: file.name, in: target) { name, replacing in
+                        try await self.adb.move(file, from: queued.source, named: name, to: target, replacing: replacing)
+                    }
+                    if let name {
+                        let destination = AndroidFile(name: name, kind: .file, size: file.size, added: file.added)
+                        moved.append((file, destination))
+                    } else {
+                        skipped += 1
+                    }
+                } catch {
+                    failed.append(file)
+                    failures.append("\(file.name)：\(error.localizedDescription)")
+                }
+            }
+            let visible = moved.map { $0.destination }.filter { !$0.name.hasPrefix(".") }
+            if !moved.isEmpty { publishFinderChange(in: queued.source, updated: [], removed: moved.map { $0.original.name }) }
+            if !visible.isEmpty { publishFinderChange(in: target, updated: visible.map(\.name)) }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if folder == queued.source && !moved.isEmpty {
+                    let removed = Set(moved.map { $0.original.id })
+                    applyFileChanges(removing: removed, upserting: [])
+                    selection.subtract(removed)
+                    for id in removed { previewFiles.removeValue(forKey: id) }
+                } else if folder == target && !visible.isEmpty {
+                    applyFileChanges(upserting: visible)
+                    for file in visible { previewFiles.removeValue(forKey: file.id) }
+                }
+                pendingMove = !failed.isEmpty && devices.contains { $0.id == queued.source.deviceID && $0.isReady }
+                    ? PendingMove(source: queued.source, files: failed) : nil
+                transfer = nil
+                transferSummary = "已移动 \(moved.count) 项 · 跳过 \(skipped) 项 · 失败 \(failed.count) 项"
+            }
+            if !failures.isEmpty {
+                transferErrorTitle = "移动详情"
+                transferError = failures.joined(separator: "\n")
+            }
+        }
+    }
+
+    private func beginUpload(_ urls: [URL], to target: DeviceFolder, unreadableCount: Int = 0) {
+        guard transfer == nil else { return }
+        transferErrorTitle = "上传详情"
+        guard !urls.isEmpty else {
+            transferError = "无法读取拖入的文件。"
+            return
+        }
+        transfer = Transfer(kind: .upload, completed: 0, total: urls.count, name: urls[0].lastPathComponent)
+        transferSummary = nil
+        Task {
+            var uploaded: [AndroidFile] = []
+            var skipped = 0
+            var failed = unreadableCount
+            var failures = unreadableCount == 0 ? [] : ["\(unreadableCount) 个拖入的项目无法读取。"]
+            for (index, url) in urls.enumerated() {
+                transfer = Transfer(kind: .upload, completed: index, total: urls.count, name: url.lastPathComponent)
+                do {
+                    if let file = try await upload(url, to: target) {
+                        uploaded.append(file)
+                    } else {
+                        skipped += 1
+                    }
+                } catch {
+                    failed += 1
+                    failures.append("\(url.lastPathComponent)：\(error.localizedDescription)")
+                }
+            }
+            let visible = uploaded.filter { !$0.name.hasPrefix(".") }
+            if !visible.isEmpty { publishFinderChange(in: target, updated: visible.map(\.name)) }
+            let hidden = uploaded.count - visible.count
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            transaction.scrollContentOffsetAdjustmentBehavior = .disabled
+            withTransaction(transaction) {
+                if folder == target, !visible.isEmpty {
+                    let newestFirst = [FileSort(field: .added, order: .reverse)]
+                    if sortOrder != newestFirst { sortOrder = newestFirst }
+                    if !query.isEmpty && visible.contains(where: { !$0.name.localizedStandardContains(query) }) {
+                        query = ""
+                    }
+                    applyFileChanges(upserting: visible)
+                    let uploadedIDs = Set(visible.map(\.id))
+                    if selection != uploadedIDs { selection = uploadedIDs }
+                    uploadScrollRequest &+= 1
+                }
+                transfer = nil
+                let hiddenMessage = hidden > 0 ? "（含 \(hidden) 个隐藏项目）" : ""
+                transferSummary = "已上传 \(uploaded.count) 项\(hiddenMessage) · 跳过 \(skipped) 项 · 失败 \(failed) 项"
+            }
+            if !failures.isEmpty { transferError = failures.joined(separator: "\n") }
+        }
+    }
+
+    private func upload(_ url: URL, to target: DeviceFolder) async throws -> AndroidFile? {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true else {
+            throw ADBError.unsupportedLocalFile
+        }
+        guard let name = try await resolvePlacement(named: url.lastPathComponent, in: target, placing: { name, replacing in
+            try await self.adb.upload(url, named: name, to: target, replacing: replacing)
+        }) else { return nil }
+        return AndroidFile(name: name, kind: .file, size: values.fileSize.map { Int64($0) }, added: Date())
+    }
+
+    private func resolvePlacement(named originalName: String, in target: DeviceFolder,
+                                  placing: (String, Bool) async throws -> ADB.FilePlacement) async throws -> String? {
+        var name = originalName
+        var state = try await adb.destination(named: name, in: target)
+        var copyNumber: Int?
+        while true {
+            var replacing = false
+            if state != .missing {
+                if let number = copyNumber {
+                    name = copyName(for: originalName, number: number)
+                    copyNumber = number + 1
+                    state = try await adb.destination(named: name, in: target)
+                    continue
+                }
+                let decision = await withCheckedContinuation { continuation in
+                    conflictContinuation = continuation
+                    pendingDecision = .skip
+                    conflict = Conflict(name: name, folder: target.title, canReplace: state == .file)
+                }
+                switch decision {
+                case .skip: return nil
+                case .replace: replacing = state == .file
+                case .rename(let newName):
+                    name = newName
+                    state = try await adb.destination(named: name, in: target)
+                    continue
+                case .keepBoth:
+                    copyNumber = 2
+                    continue
+                }
+            }
+            switch try await placing(name, replacing) {
+            case .placed(let actualName): return actualName
+            case .conflict(let existing): state = existing
+            }
+        }
+    }
+
+    private func copyName(for name: String, number: Int) -> String {
+        let ext = (name as NSString).pathExtension
+        let stem = ext.isEmpty ? name : (name as NSString).deletingPathExtension
+        return ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)"
+    }
+
+    func answerConflict(_ answer: Decision) {
+        pendingDecision = answer
+        conflict = nil
+    }
+
+    func finishConflict() {
+        let continuation = conflictContinuation
+        conflictContinuation = nil
+        continuation?.resume(returning: pendingDecision)
+    }
+}
