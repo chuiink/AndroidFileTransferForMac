@@ -4,11 +4,13 @@
 
 Android File Transfer for Mac is a native macOS app for managing files on Android devices over USB. It is built for Apple silicon as general Rosetta support ends with macOS 28. [Apple Support](https://support.apple.com/en-us/102527)
 
-The app follows familiar Finder workflows and can also expose an Android device’s shared storage directly in Finder through File Provider. It supports Quick Look, video streaming, and moving files between folders on the device.
+The app pairs a modern interface with familiar Finder workflows. You can also access an Android device’s shared storage directly in Finder through File Provider. The app supports Quick Look, video streaming, and moving files between folders on the device.
 
-This is an early-stage, vibe-coded project with machine-translated localization. Feel free to [report bugs or suggest features](https://github.com/chuiink/AndroidFileTransferForMac/issues), fork the project to add features, or give it a star if you find it useful.
+ADB is installed separately. Install it with Homebrew before using the app. This early release may contain bugs. Please [report any you find](https://github.com/chuiink/AndroidFileTransferForMac/issues).
 
-ADB is installed separately. Homebrew is one option for installing it.
+The DMG has yet to be verified. If it fails to open, you can download the source code and build the app yourself.
+
+This is a vibe-coded project, and the English interface is machine-translated. You can fork the project to add features, suggest improvements, or give it a star if you find it useful.
 
 ## Features
 
@@ -34,22 +36,22 @@ ADB is installed separately. Homebrew is one option for installing it.
 
 1. Install Android SDK Platform-Tools on your Mac. The app looks for `adb` at `/opt/homebrew/bin/adb` first, then at `~/Library/Android/sdk/platform-tools/adb` and `/usr/local/bin/adb`.
 2. Open `AndroidFiles.xcodeproj` in Xcode, select **Android Files** and **My Mac**, and use the same signing team for the main app and its File Provider extension. Enable developer options and USB debugging on Android, connect the device by USB, unlock it, and approve the debugging request.
-3. Select the device in the sidebar. Double-click a folder to enter it, or click a column header to change the sort order. Use `⌘F` to search the current folder and `⌘R` to refresh it.
+3. Select the device in the sidebar. Double-click a folder to enter it, or click a column header to sort by name, date added, size, or kind. Use `⌘F` to filter the current folder by name and `⌘R` to refresh it.
 4. Upload files by dragging them into the list, choosing them from the toolbar, or copying them in Finder and pressing `⌘V` in the app. To bookmark a device folder, choose **Add to Favorites** from its context menu. Favorites appear below the devices in the sidebar.
 5. To download one or more files or folders, use **Download** in the toolbar or **Download…** in the context menu and choose a destination on your Mac. Folders download recursively, and name conflicts are resolved by adding a number to the new copy.
 6. To delete items from the device, choose **Delete** from the context menu or press `⌘Delete`. This permanently deletes the selected items, including the contents of any selected folders.
-7. With the main app active, press Space on a regular file to preview it. Use the arrow keys to switch files and Space, Escape, or the close button to exit. Videos open in a custom AVPlayer window and stream over ADB. Seeking reads data from the requested position, and the app imposes no video size limit. Other files download before opening in Quick Look. Preview shortcuts apply while the main app is active.
+7. With the main app active, press Space on a regular file to preview it. Use the up and down arrow keys to switch files and Space, Escape, or the close button to exit. Videos open in a custom AVPlayer window and stream directly over ADB using range reads. Seeking reads data from the requested position, and the app imposes no video size limit. Other files download before opening in Quick Look. Preview shortcuts apply while the main app is active.
 
-Video previews use a cache of up to 256 MiB per preview, in 4 MiB blocks. Switching files or closing the preview cancels reads and removes its cache from `AndroidFilesVideoPreview/<UUID>/` in the system temporary directory. Playback depends on the formats and codecs AVPlayer supports. If the preview fails, download the file and open it in another player. This streaming path applies to the main app. Finder uses its own preview workflow.
+Video previews use a disk cache of up to 256 MiB per preview, in 4 MiB blocks. The cache prioritizes recently used blocks. Switching files or closing the preview cancels reads and removes its cache from `AndroidFilesVideoPreview/<UUID>/` in the system temporary directory. Playback depends on the formats and codecs AVPlayer supports. If playback fails, the preview window shows an error. You can download the file and open it in another player. This streaming path applies to the main app. Finder uses its own preview workflow.
 
-## Keyboard Shortcuts
+## Main App Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `⌘O` | Open the selected file or enter the selected folder. |
+| `⌘O` | Open a single selected file or enter the selected folder. |
 | `⌘U` | Choose Mac files to upload to the current folder. |
 | `⌘V` | Upload regular files copied from Finder or another app to the current folder. |
-| `⌘C` | Set the selected device files as the items to move. |
+| `⌘C` | Set the selected regular files in the device’s file list as the items to move. |
 | `⌘⌥V` | Move the queued files to the current folder. The source and destination must be on the same device and storage volume. |
 | `⌘Delete` | Permanently delete the selected device files or folders, including folder contents. |
 | `⌘F` | Search the current folder by name. |
@@ -57,7 +59,7 @@ Video previews use a cache of up to 256 MiB per preview, in 4 MiB blocks. Switch
 | `⌘[` / `⌘]` | Go back or forward through folder history. |
 | `Return` | Start renaming a single selected file or folder, or confirm the name while editing. |
 | Space | Preview the selected regular file or close the current preview. |
-| `↑` / `↓` | Preview the previous or next file in the list. |
+| `↑` / `↓` | Switch to the previous or next file in the list while previewing. |
 | `Esc` | Close the preview, cancel an inline rename, or skip a name conflict. |
 
 In a name conflict dialog, `Return` chooses **Keep Both** by default. After entering a valid new name, press `Return` to continue with that name.
@@ -74,7 +76,7 @@ If a device disconnects during a transfer, the destination folder may contain a 
 
 - In the main app, select files and press `⌘C` or choose **Move To** from the context menu to replace the list of files to move. Open another folder on the same device and press `⌘⌥V` or click **Move** in the toolbar.
 - When you download from the main app, files are staged in the chosen destination folder and moved to their final names once the download completes.
-- With an authorized device connected, Control-click it in the sidebar and choose **Open in Finder**. Finder downloads files on demand through the local ADB server. It supports opening and previewing files, editing and saving, creating folders, copying in either direction, duplicating items, replacing name conflicts, renaming, moving, compressing, and creating Mac aliases.
+- With an authorized device connected, Control-click it in the sidebar and choose **Open in Finder**. Finder downloads files on demand through the local ADB server. It supports opening and previewing files, editing and saving, creating folders, copying files and folders in either direction, duplicating items, replacing name conflicts, renaming, moving, compressing, and creating Mac aliases.
 - Moving items to the Trash in Finder stores them in the device’s `.androidfiles-trash` directory. Use **Put Back** or Undo to restore them while the device is online. Deleting immediately or emptying those items from the Trash permanently removes them from the device.
 - Finder supports ordinary hidden files, tags, dates, and display attributes. Tags, creation dates, and Mac extended attributes are saved in the shared app container on this Mac. Modification dates are written back to the device. Open folders update as device files change, and uploads move into place after the transfer completes.
 - Finder operations follow Android shared-storage permissions. The extension manages directories whose names begin with `.androidfiles-`. Full synchronization of symbolic links and Mac document packages is unavailable, as are sharing links and collaborative permissions.
