@@ -12,6 +12,10 @@ The DMG has yet to be verified. If it fails to open, you can download the source
 
 This is a vibe-coded project, and the English interface is machine-translated. You can fork the project to add features, suggest improvements, or give it a star if you find it useful.
 
+## App Preview
+
+![The main app window browsing a device’s internal shared storage](docs/images/app-preview.png)
+
 ## Features
 
 - **Browse and bookmark folders** — Browse Android’s internal shared storage (`/sdcard`), search the current folder by name, and sort by name, date added, size, or kind. Folder favorites are saved locally for each device and can be opened from the sidebar.
