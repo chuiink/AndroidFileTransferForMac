@@ -59,9 +59,17 @@ struct AndroidFile: Identifiable, Sendable {
     let name: String
     let kind: Kind
     let size: Int64?
-    var added: Date? = nil
+    let id: Data
+    var added: Date?
 
-    var id: Data { Data(name.utf8) }
+    init(name: String, kind: Kind, size: Int64?, added: Date? = nil) {
+        self.name = name
+        self.kind = kind
+        self.size = size
+        self.id = Data(name.utf8)
+        self.added = added
+    }
+
     var typeName: String {
         switch kind {
         case .folder: return String(localized: "文件夹")
@@ -122,18 +130,8 @@ struct ADB: Sendable {
 
     func contents(of folder: DeviceFolder) async throws -> [AndroidFile] {
         // NUL delimiters keep whitespace, tabs and newlines in filenames intact.
-        let script = """
-        dir=\(Self.quote(folder.path))
-        if [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; then
-            printf '%s%s\\n' \(Self.quote(String(localized: "无法打开文件夹："))) "$dir" >&2
-            exit 1
-        fi
-        export LC_ALL=C
-        if find /dev/null -maxdepth 0 -printf '%M %f %s' >/dev/null 2>&1; then
-            exec find -H "$dir" -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%M\\000%f\\000%s\\000'
-        fi
-        # Older Android builds may have a find implementation without -printf.
-        for item in "$dir"/*; do
+        let listEntries = """
+        for item do
             if [ -L "$item" ]; then kind=l
             elif [ -d "$item" ]; then kind=d
             elif [ -f "$item" ]; then kind=-
@@ -144,26 +142,95 @@ struct ADB: Sendable {
             printf '%s\\0%s\\0%s\\0' "$kind" "${item##*/}" "$size"
         done
         """
+        let listBatch = """
+        printf 'batch\\0'
+        if stat -c '%f %s' "$@" 2>/dev/null; then
+            printf '\\0%s\\0' "$#"
+            printf '%s\\0' "$@"
+        else
+            # Mark any partial metadata as unusable and retry each entry.
+            printf '\\0%s\\0' 0
+        \(listEntries)
+        fi
+        """
+        let script = """
+        dir=\(Self.quote(folder.path))
+        if [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; then
+            printf '%s%s\\n' \(Self.quote(String(localized: "无法打开文件夹："))) "$dir" >&2
+            exit 1
+        fi
+        export LC_ALL=C
+        if find /dev/null -maxdepth 0 -printf '%M %f %s' >/dev/null 2>&1; then
+            exec find -H "$dir" -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%M\\000%f\\000%s\\000'
+        fi
+        # Older Android builds can often batch stat even when find lacks -printf.
+        if find /dev/null -maxdepth 0 -exec sh -c 'exit 0' sh {} + >/dev/null 2>&1; then
+            cd "$dir" || exit 1
+            exec find . -mindepth 1 -maxdepth 1 ! -name '.*' -exec sh -c \(Self.quote(listBatch)) sh {} +
+        fi
+        set -- "$dir"/*
+        \(listEntries)
+        """
         let data = try await shell(script, on: folder.deviceID)
+        return try parseListing(data)
+    }
+
+    private func parseListing(_ data: Data) throws -> [AndroidFile] {
         guard !data.isEmpty else { return [] }
         let fields = data.split(separator: 0, omittingEmptySubsequences: false)
-        guard fields.last?.isEmpty == true, (fields.count - 1).isMultiple(of: 3) else {
-            throw ADBError.invalidListing
-        }
-        return try stride(from: 0, to: fields.count - 1, by: 3).map { index in
-            guard !fields[index].isEmpty,
-                  let name = String(bytes: fields[index + 1], encoding: .utf8), Self.isValidName(name) else {
+        guard fields.last?.isEmpty == true else { throw ADBError.invalidListing }
+        var remaining = fields.dropLast()
+        var files: [AndroidFile] = []
+        let batchMarker = Data("batch".utf8)
+        while let field = remaining.popFirst() {
+            if field == batchMarker {
+                try appendListingBatch(from: &remaining, to: &files)
+                continue
+            }
+            guard let name = remaining.popFirst(), let size = remaining.popFirst(), !field.isEmpty else {
                 throw ADBError.invalidListing
             }
-            let kind: AndroidFile.Kind = switch String(decoding: fields[index].prefix(1), as: UTF8.self) {
+            let kind: AndroidFile.Kind = switch String(decoding: field.prefix(1), as: UTF8.self) {
             case "d": .folder
             case "-": .file
             case "l": .link
             default: .other
             }
-            let size = kind == .file ? Int64(String(decoding: fields[index + 2], as: UTF8.self)) : nil
-            return AndroidFile(name: name, kind: kind, size: size)
+            files.append(try listedFile(name, kind: kind, size: Int64(String(decoding: size, as: UTF8.self))))
         }
+        return files
+    }
+
+    private func appendListingBatch(from fields: inout ArraySlice<Data>, to files: inout [AndroidFile]) throws {
+        guard let metadata = fields.popFirst(), let countField = fields.popFirst(),
+              let count = Int(String(decoding: countField, as: UTF8.self)), count >= 0, count <= fields.count else {
+            throw ADBError.invalidListing
+        }
+        if count == 0 { return }
+        let rows = String(decoding: metadata, as: UTF8.self).split(separator: "\n")
+        guard rows.count == count else { throw ADBError.invalidListing }
+        let pathPrefix = Data("./".utf8)
+        for row in rows {
+            let values = row.split(separator: " ")
+            guard values.count == 2, let mode = UInt32(values[0], radix: 16), let size = Int64(values[1]),
+                  let path = fields.popFirst(), path.starts(with: pathPrefix) else {
+                throw ADBError.invalidListing
+            }
+            let kind: AndroidFile.Kind = switch mode & 0xf000 {
+            case 0x4000: .folder
+            case 0x8000: .file
+            case 0xa000: .link
+            default: .other
+            }
+            files.append(try listedFile(path.dropFirst(pathPrefix.count), kind: kind, size: size))
+        }
+    }
+
+    private func listedFile(_ bytes: Data, kind: AndroidFile.Kind, size: Int64?) throws -> AndroidFile {
+        guard let name = String(bytes: bytes, encoding: .utf8), Self.isValidName(name) else {
+            throw ADBError.invalidListing
+        }
+        return AndroidFile(name: name, kind: kind, size: kind == .file ? size : nil)
     }
 
     func addedDates(in folder: DeviceFolder) async throws -> [AndroidFile.ID: Date] {

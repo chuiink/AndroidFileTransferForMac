@@ -106,12 +106,26 @@ final class BrowserModel: ObservableObject {
     @Published private(set) var fileAccessStatus: String?
     @Published private(set) var preparingFiles = false
     @Published var conflict: Conflict?
-    @Published var query = "" { didSet { selection.removeAll() } }
+    @Published var query = "" {
+        didSet {
+            if query != oldValue { cachedRows = nil }
+            selection.removeAll()
+        }
+    }
     @Published var selection: Set<AndroidFile.ID> = []
-    @Published var sortOrder = [FileSort(field: .name)]
-    @Published private var files: [AndroidFile] = []
+    @Published var sortOrder = [FileSort(field: .name)] {
+        didSet { if sortOrder != oldValue { cachedRows = nil } }
+    }
+    @Published private var files: [AndroidFile] = [] {
+        didSet {
+            cachedRows = nil
+            filesByID = Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
     @Published private(set) var navigationPath: [DeviceFolder] = []
 
+    private var cachedRows: [AndroidFile]?
+    private var filesByID: [AndroidFile.ID: AndroidFile] = [:]
     private var forwardHistory: [DeviceFolder] = []
     private var listingTask: Task<Void, Never>?
     private enum FileChange {
@@ -152,12 +166,17 @@ final class BrowserModel: ObservableObject {
     var canGoForward: Bool { !forwardHistory.isEmpty }
 
     func canManageItems(_ ids: Set<AndroidFile.ID>) -> Bool {
-        canUpload && !ids.isEmpty && selectedItems(ids).count == ids.count
+        canUpload && !ids.isEmpty && ids.allSatisfy { id in
+            guard let file = filesByID[id], file.kind == .file || file.kind == .folder else { return false }
+            return query.isEmpty || file.name.localizedStandardContains(query)
+        }
     }
 
     var rows: [AndroidFile] {
+        if let cachedRows { return cachedRows }
         let matching = query.isEmpty ? files : files.filter { $0.name.localizedStandardContains(query) }
-        return matching.sorted { lhs, rhs in
+        let sortOrder = self.sortOrder
+        let sorted = matching.sorted { lhs, rhs in
             for comparator in sortOrder {
                 let result = comparator.compare(lhs, rhs)
                 if result != .orderedSame { return result == .orderedAscending }
@@ -165,6 +184,8 @@ final class BrowserModel: ObservableObject {
             let comparison = lhs.name.localizedStandardCompare(rhs.name)
             return comparison == .orderedSame ? lhs.id.lexicographicallyPrecedes(rhs.id) : comparison == .orderedAscending
         }
+        cachedRows = sorted
+        return sorted
     }
 
     func monitorDevices() async {
@@ -273,8 +294,9 @@ final class BrowserModel: ObservableObject {
     }
 
     private func singleItem(_ ids: Set<AndroidFile.ID>) -> AndroidFile? {
-        guard ids.count == 1 else { return nil }
-        return files.first { ids.contains($0.id) && ($0.kind == .file || $0.kind == .folder) }
+        guard ids.count == 1, let id = ids.first, let file = filesByID[id],
+              file.kind == .file || file.kind == .folder else { return nil }
+        return file
     }
 
     func canOpen(_ ids: Set<AndroidFile.ID>) -> Bool {
@@ -702,7 +724,7 @@ final class BrowserModel: ObservableObject {
     }
 
     func containsOnlyFiles(_ ids: Set<AndroidFile.ID>) -> Bool {
-        !ids.isEmpty && files.filter { ids.contains($0.id) && $0.kind == .file }.count == ids.count
+        !ids.isEmpty && ids.allSatisfy { filesByID[$0]?.kind == .file }
     }
 
     func queueMove(_ ids: Set<AndroidFile.ID>) {
