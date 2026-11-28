@@ -76,7 +76,7 @@ struct BrowserView: View {
             Text(model.fileAccessError ?? "")
         }
         .sheet(item: $model.conflict, onDismiss: model.finishConflict) { conflict in
-            ConflictView(conflict: conflict, verb: model.transfer?.kind.rawValue ?? "上传", resolve: model.answerConflict)
+            ConflictView(conflict: conflict, resolve: model.answerConflict)
         }
         .alert(model.transferErrorTitle, isPresented: Binding(
             get: { model.transferError != nil },
@@ -137,7 +137,7 @@ struct BrowserView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(favorite.title)
                         .lineLimit(1)
-                    Text(device?.name ?? "\(favorite.deviceName) · 设备不可用")
+                    Text(device?.name ?? String(localized: "\(favorite.deviceName) · 设备不可用"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -168,7 +168,9 @@ struct BrowserView: View {
         
         ToolbarItemGroup {
             Button("移动", systemImage: "square.and.arrow.up.on.square", action: model.movePendingFiles)
-                .help(model.pendingMoveCount == 0 ? "选中文件后按 ⌘C，或在右键菜单中选择「移动至」" : "将 \(model.pendingMoveCount) 个待移动文件移到当前文件夹")
+                .help(model.pendingMoveCount == 0
+                      ? String(localized: "选中文件后按 ⌘C，或在右键菜单中选择「移动至」")
+                      : String(localized: "将 \(model.pendingMoveCount) 个待移动文件移到当前文件夹"))
                 .disabled(!canMoveHere)
         }
         
@@ -345,7 +347,8 @@ struct BrowserView: View {
                     .disabled(model.renameableItem(ids) == nil)
                 if let favorite = model.favoriteFolder(for: ids) {
                     let isFavorite = model.isFavorite(favorite)
-                    Button(isFavorite ? "取消收藏" : "收藏", systemImage: isFavorite ? "star.slash" : "star") {
+                    Button(isFavorite ? String(localized: "取消收藏") : String(localized: "收藏此文件夹"),
+                           systemImage: isFavorite ? "star.slash" : "star") {
                         model.toggleFavorite(favorite)
                     }
                 }
@@ -450,14 +453,16 @@ struct BrowserView: View {
     private func statusBar(count: Int) -> some View {
         HStack(spacing: 10) {
             let selected = model.selection.count
-            Text(selected > 0 ? "已选择 \(selected) 项（共 \(count) 项）" : "\(count) 项")
+            Text(selected > 0
+                 ? String(localized: "已选择 \(selected) 项（共 \(count) 项）")
+                 : String(localized: "\(count) 项"))
             Spacer(minLength: 8)
             if let transfer = model.transfer {
                 ProgressView(value: Double(transfer.completed), total: Double(transfer.total))
                     .progressViewStyle(.linear)
                     .frame(width: 85)
-                    .accessibilityLabel("批次\(transfer.kind.rawValue)进度")
-                Text("正在\(transfer.kind.rawValue) \(transfer.completed + 1)/\(transfer.total) · \(transfer.name)")
+                    .accessibilityLabel("批次传输进度")
+                Text("\(transfer.kind.progressTitle) \(transfer.completed + 1)/\(transfer.total) · \(transfer.name)")
                     .lineLimit(1).truncationMode(.middle)
             } else if model.receivingFiles {
                 Text("正在读取待上传的文件…")
@@ -482,7 +487,6 @@ struct BrowserView: View {
 
 private struct ConflictView: View {
     let conflict: BrowserModel.Conflict
-    let verb: String
     let resolve: (BrowserModel.Decision) -> Void
     @State private var renaming = false
     @State private var newName = ""
@@ -506,7 +510,7 @@ private struct ConflictView: View {
                 Spacer()
                 if renaming {
                     Button("返回") { renaming = false }
-                    Button("以上述名称\(verb)", action: confirmRename)
+                    Button("使用此名称", action: confirmRename)
                         .keyboardShortcut(.defaultAction)
                         .disabled(!validRename)
                 } else {

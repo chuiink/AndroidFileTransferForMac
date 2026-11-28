@@ -297,7 +297,7 @@ private final class FinderDeviceItem: NSObject, NSFileProviderItem {
         parentItemIdentifier = entry.path.isTrashRootItem ? .trashContainer : identifiers.register(entry.path.parent)
         metadata = identifiers.metadata(for: entry.path)
     }
-    var filename: String { entry.path.components.last ?? "内部共享存储" }
+    var filename: String { entry.path.components.last ?? String(localized: "内部共享存储") }
     var contentType: UTType {
         if entry.isDirectory { return .folder }
         if let type = metadata.contentType, let type = UTType(type) { return type }

@@ -19,10 +19,10 @@ struct AndroidDevice: Identifiable, Equatable, Sendable {
     var isReady: Bool { state == "device" }
     var status: String {
         switch state {
-        case "device": "已连接"
-        case "unauthorized": "等待 USB 调试授权"
-        case "offline": "离线"
-        case "no permissions": "缺少连接权限"
+        case "device": String(localized: "已连接")
+        case "unauthorized": String(localized: "等待 USB 调试授权")
+        case "offline": String(localized: "离线")
+        case "no permissions": String(localized: "缺少连接权限")
         default: state
         }
     }
@@ -33,7 +33,7 @@ struct DeviceFolder: Hashable, Sendable {
     var components: [String] = []
 
     var path: String { (["/sdcard"] + components).joined(separator: "/") }
-    var title: String { components.last ?? "内部共享存储" }
+    var title: String { components.last ?? String(localized: "内部共享存储") }
 
     static func == (lhs: DeviceFolder, rhs: DeviceFolder) -> Bool {
         lhs.deviceID == rhs.deviceID && lhs.path.utf8.elementsEqual(rhs.path.utf8)
@@ -64,12 +64,12 @@ struct AndroidFile: Identifiable, Sendable {
     var id: Data { Data(name.utf8) }
     var typeName: String {
         switch kind {
-        case .folder: return "文件夹"
-        case .link: return "符号链接"
-        case .other: return "其他"
+        case .folder: return String(localized: "文件夹")
+        case .link: return String(localized: "符号链接")
+        case .other: return String(localized: "其他")
         case .file:
             let ext = (name as NSString).pathExtension
-            return ext.isEmpty ? "文件" : "\(ext.uppercased()) 文件"
+            return ext.isEmpty ? String(localized: "文件") : String(localized: "\(ext.uppercased()) 文件")
         }
     }
 
@@ -91,11 +91,11 @@ enum ADBError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: "找不到 ADB。请安装 Android SDK Platform-Tools。"
+        case .unavailable: String(localized: "找不到 ADB。请安装 Android SDK Platform-Tools。")
         case .failed(let message): message
-        case .invalidListing: "无法读取设备返回的文件列表。"
-        case .unsupportedLocalFile: "请选择 Mac 上的普通文件。"
-        case .invalidName: "请输入有效的文件名。"
+        case .invalidListing: String(localized: "无法读取设备返回的文件列表。")
+        case .unsupportedLocalFile: String(localized: "请选择 Mac 上的普通文件。")
+        case .invalidName: String(localized: "请输入有效的文件名。")
         }
     }
 }
@@ -125,7 +125,7 @@ struct ADB: Sendable {
         let script = """
         dir=\(Self.quote(folder.path))
         if [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; then
-            printf '无法打开文件夹：%s\\n' "$dir" >&2
+            printf '%s%s\\n' \(Self.quote(String(localized: "无法打开文件夹："))) "$dir" >&2
             exit 1
         fi
         export LC_ALL=C
@@ -209,7 +209,7 @@ struct ADB: Sendable {
                 _ = try await run(folder.deviceID.arguments + ["pull", "-a", folder.child(file.name).path, local.path])
                 try Task.checkCancellation()
                 guard fileManager.fileExists(atPath: local.path) else {
-                    throw ADBError.failed("未能下载“\(file.name)”。")
+                    throw ADBError.failed(String(localized: "未能下载“\(file.name)”。"))
                 }
                 urls.append(local)
             }
@@ -232,7 +232,7 @@ struct ADB: Sendable {
         _ = try await run(folder.deviceID.arguments + ["pull", "-a", folder.child(file.name).path, payload.path])
         try Task.checkCancellation()
         guard manager.fileExists(atPath: payload.path) else {
-            throw ADBError.failed("未能下载“\(file.name)”。")
+            throw ADBError.failed(String(localized: "未能下载“\(file.name)”。"))
         }
         let ext = file.kind == .file ? (file.name as NSString).pathExtension : ""
         let stem = ext.isEmpty ? file.name : (file.name as NSString).deletingPathExtension
@@ -267,12 +267,12 @@ struct ADB: Sendable {
         _ = try await shell("""
         item=\(Self.quote(folder.child(file.name).path))
         if [ -L "$item" ]; then
-            printf '所选项目已变为符号链接，请刷新后重试。\\n' >&2
+            printf '%s\\n' \(Self.quote(String(localized: "所选项目已变为符号链接，请刷新后重试。"))) >&2
             exit 1
         fi
         if [ ! -e "$item" ]; then exit 0; fi
         [ \(file.kind == .folder ? "-d" : "-f") "$item" ] || {
-            printf '所选项目的类型已更改，请刷新后重试。\\n' >&2
+            printf '%s\\n' \(Self.quote(String(localized: "所选项目的类型已更改，请刷新后重试。"))) >&2
             exit 1
         }
         rm \(file.kind == .folder ? "-r" : "-f") "$item" || exit 1
@@ -283,7 +283,7 @@ struct ADB: Sendable {
     func createFolder(in folder: DeviceFolder) async throws -> String {
         let data = try await shell("""
         dir=\(Self.quote(folder.path))
-        base='新建文件夹'
+        base=\(Self.quote(String(localized: "新建文件夹")))
         name="$base"
         number=1
         stage=$(mktemp -d "$dir/.androidfiles-folder.XXXXXX") || exit 1
@@ -321,7 +321,7 @@ struct ADB: Sendable {
         from="$src"
         temp=
         exists() { [ -e "$1" ] || [ -L "$1" ]; }
-        conflict() { printf '该文件夹中已有同名项目。\\n' >&2; exit 1; }
+        conflict() { printf '%s\\n' \(Self.quote(String(localized: "该文件夹中已有同名项目。"))) >&2; exit 1; }
 
         if exists "$dest"; then
             [ "$src" -ef "$dest" ] || conflict
@@ -341,13 +341,13 @@ struct ADB: Sendable {
         if [ -n "$temp" ]; then
             mv -nT "$from" "$src"
             if exists "$from"; then
-                printf '无法恢复原名称，原项目仍在：%s\\n' "$from" >&2
+                printf '%s%s\\n' \(Self.quote(String(localized: "无法恢复原名称，原项目仍在："))) "$from" >&2
                 exit 1
             fi
             rmdir "$temp"
         fi
         if exists "$dest"; then conflict; fi
-        printf '无法重命名所选项目。\\n' >&2
+        printf '%s\\n' \(Self.quote(String(localized: "无法重命名所选项目。"))) >&2
         exit 1
         """, on: folder.deviceID)
     }
@@ -390,7 +390,7 @@ struct ADB: Sendable {
     func move(_ file: AndroidFile, from source: DeviceFolder, named name: String, to target: DeviceFolder, replacing: Bool) async throws -> FilePlacement {
         guard file.kind == .file, Self.isValidName(file.name), Self.isValidName(name) else { throw ADBError.invalidName }
         guard source.deviceID == target.deviceID, source != target else {
-            throw ADBError.failed("请选择同一台设备上的其他文件夹。")
+            throw ADBError.failed(String(localized: "请选择同一台设备上的其他文件夹。"))
         }
         return try await placeFile(at: source.child(file.name).path, named: name, in: target, replacing: replacing, requireSameStorage: true)
     }
@@ -401,9 +401,9 @@ struct ADB: Sendable {
         src=\(Self.quote(source))
         dest=\(Self.quote(target))
         fail() { printf '%s\\n' "$1" >&2; exit 1; }
-        [ -f "$src" ] && [ ! -L "$src" ] || fail '源文件已不存在或不是普通文件。'
+        [ -f "$src" ] && [ ! -L "$src" ] || fail \(Self.quote(String(localized: "源文件已不存在或不是普通文件。")))
         if [ \(requireSameStorage ? "1" : "0") = 1 ]; then
-            [ "${src%/*}" -ef "${dest%/*}" ] && fail '源文件夹和目标文件夹相同。'
+            [ "${src%/*}" -ef "${dest%/*}" ] && fail \(Self.quote(String(localized: "源文件夹和目标文件夹相同。")))
             # A mount ID also distinguishes bind mounts that share a device number.
             mount_id() {
                 while read -r key value rest; do
@@ -412,9 +412,9 @@ struct ADB: Sendable {
                 return 1
             }
             exec 3<"${src%/*}" 4<"${dest%/*}"
-            source_mount=$(mount_id 3) && target_mount=$(mount_id 4) || fail '无法确认源和目标位于同一存储区。'
+            source_mount=$(mount_id 3) && target_mount=$(mount_id 4) || fail \(Self.quote(String(localized: "无法确认源和目标位于同一存储区。")))
             exec 3<&- 4<&-
-            [ -n "$source_mount" ] && [ "$source_mount" = "$target_mount" ] || fail '只能在同一存储区内移动文件。'
+            [ -n "$source_mount" ] && [ "$source_mount" = "$target_mount" ] || fail \(Self.quote(String(localized: "只能在同一存储区内移动文件。")))
         fi
         state=$(\(Self.destinationScript))
         if [ "$state" = missing ]; then
@@ -423,10 +423,10 @@ struct ADB: Sendable {
                 exit 0
             fi
             state=$(\(Self.destinationScript))
-            [ "$state" != missing ] || fail '无法将文件移到目标位置。'
+            [ "$state" != missing ] || fail \(Self.quote(String(localized: "无法将文件移到目标位置。")))
         elif [ "$state" = file ] && [ \(replacing ? "1" : "0") = 1 ]; then
             mv -fT "$src" "$dest" || exit 1
-            [ ! -e "$src" ] && [ ! -L "$src" ] && [ -f "$dest" ] && [ ! -L "$dest" ] || fail '无法确认文件已移到目标位置。'
+            [ ! -e "$src" ] && [ ! -L "$src" ] && [ -f "$dest" ] && [ ! -L "$dest" ] || fail \(Self.quote(String(localized: "无法确认文件已移到目标位置。")))
             printf 'placed\\0'
             # Shared storage can keep the existing spelling of a replaced file.
             if inode=$(stat -c %i "$dest" 2>/dev/null); then
@@ -485,7 +485,7 @@ struct ADB: Sendable {
             // Drain stdout while the process runs. A separate file keeps stderr from blocking a full pipe.
             let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             guard FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-                throw ADBError.failed("无法创建 ADB 日志。")
+                throw ADBError.failed(String(localized: "无法创建 ADB 日志。"))
             }
             defer { try? FileManager.default.removeItem(at: log) }
             let stderr = try FileHandle(forWritingTo: log)
@@ -502,7 +502,8 @@ struct ADB: Sendable {
             guard process.terminationStatus == 0 else {
                 let errors = String(decoding: try Data(contentsOf: log), as: UTF8.self)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                throw ADBError.failed(errors.isEmpty ? "ADB 命令失败（\(process.terminationStatus)）。" : errors)
+                let status = Int(process.terminationStatus)
+                throw ADBError.failed(errors.isEmpty ? String(localized: "ADB 命令失败（\(status)）。") : errors)
             }
             return data
         }.value

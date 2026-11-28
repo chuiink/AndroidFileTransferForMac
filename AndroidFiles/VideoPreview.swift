@@ -32,14 +32,14 @@ struct VideoPreviewSource: Sendable {
         """, on: folder.deviceID)
         let identity = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = identity.split(separator: ":").first, let size = Int64(first), size > 0 else {
-            throw ADBError.failed("无法读取视频大小。")
+            throw ADBError.failed(String(localized: "无法读取视频大小。"))
         }
         return Self(folder: folder, name: file.name, size: size, identity: identity)
     }
 
     func read(offset: Int64, length: Int) async throws -> Data {
         guard offset >= 0, offset <= size, length > 0, Int64(length) <= size - offset else {
-            throw ADBError.failed("视频读取范围无效。")
+            throw ADBError.failed(String(localized: "视频读取范围无效。"))
         }
         // dd seeks on Android, so preceding bytes never cross USB. Checking both
         // sides prevents combining cached blocks from different file versions.
@@ -47,11 +47,11 @@ struct VideoPreviewSource: Sendable {
         item=\(Self.quote(folder.child(name).path))
         expected=\(Self.quote(identity))
         [ ! -L "$item" ] && [ -f "$item" ] && [ -r "$item" ] || exit 1
-        [ "$(stat -c '%s:%Y:%Z:%i' "$item")" = "$expected" ] || { printf '视频已更改，请重新打开预览。' >&2; exit 1; }
+        [ "$(stat -c '%s:%Y:%Z:%i' "$item")" = "$expected" ] || { printf '%s' \(Self.quote(String(localized: "视频已更改，请重新打开预览。"))) >&2; exit 1; }
         dd if="$item" bs=262144 skip=\(offset) count=\(length) iflag=skip_bytes,count_bytes status=none || exit 1
-        [ "$(stat -c '%s:%Y:%Z:%i' "$item")" = "$expected" ] || { printf '视频已更改，请重新打开预览。' >&2; exit 1; }
+        [ "$(stat -c '%s:%Y:%Z:%i' "$item")" = "$expected" ] || { printf '%s' \(Self.quote(String(localized: "视频已更改，请重新打开预览。"))) >&2; exit 1; }
         """, on: folder.deviceID)
-        guard data.count == length else { throw ADBError.failed("视频读取不完整，请检查设备连接后重试。") }
+        guard data.count == length else { throw ADBError.failed(String(localized: "视频读取不完整，请检查设备连接后重试。")) }
         return data
     }
 
@@ -94,7 +94,7 @@ private final class VideoADBCommand: @unchecked Sendable {
         }
         let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         guard FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-            throw ADBError.failed("无法创建视频读取日志。")
+            throw ADBError.failed(String(localized: "无法创建视频读取日志。"))
         }
         defer { try? FileManager.default.removeItem(at: log) }
         let stderr = try FileHandle(forWritingTo: log)
@@ -123,12 +123,12 @@ private final class VideoADBCommand: @unchecked Sendable {
         let wasCancelled = cancelled
         let didTimeOut = timedOut
         lock.unlock()
-        if didTimeOut { throw ADBError.failed("视频读取超时，请检查设备连接后重试。") }
+        if didTimeOut { throw ADBError.failed(String(localized: "视频读取超时，请检查设备连接后重试。")) }
         if wasCancelled { throw CancellationError() }
         guard process.terminationStatus == 0 else {
             let message = String(decoding: try Data(contentsOf: log), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            throw ADBError.failed(message.isEmpty ? "无法按范围读取视频，请检查设备连接和视频格式。" : message)
+            throw ADBError.failed(message.isEmpty ? String(localized: "无法按范围读取视频，请检查设备连接和视频格式。") : message)
         }
         return bytes
     }
@@ -276,7 +276,7 @@ final class VideoResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unche
         let start = max(data.requestedOffset, data.currentOffset)
         guard data.requestedOffset >= 0, data.requestedOffset <= source.size,
               start >= 0, start <= source.size, data.requestedLength >= 0 else {
-            request.finishLoading(with: ADBError.failed("播放器请求了无效的视频范围。"))
+            request.finishLoading(with: ADBError.failed(String(localized: "播放器请求了无效的视频范围。")))
             return true
         }
         let end = data.requestsAllDataToEndOfResource ? source.size
@@ -372,7 +372,7 @@ final class SystemPreviewController: NSResponder, @preconcurrency QLPreviewPanel
             panel.dataSource = self
             panel.delegate = self
         }
-        guard panel.dataSource === self else { throw ADBError.failed("无法打开系统预览面板。") }
+        guard panel.dataSource === self else { throw ADBError.failed(String(localized: "无法打开系统预览面板。")) }
         panel.hidesOnDeactivate = true
         panel.reloadData()
         panel.currentPreviewItemIndex = 0
@@ -447,7 +447,7 @@ final class VideoPreviewController: NSObject, NSWindowDelegate {
     func showLoading(name: String) {
         resetContent()
         panel.title = name
-        showMessage("正在准备预览…", spinning: true)
+        showMessage(String(localized: "正在准备预览…"), spinning: true)
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -473,7 +473,7 @@ final class VideoPreviewController: NSObject, NSWindowDelegate {
             Task { @MainActor [weak self] in
                 guard let self, generation == current else { return }
                 if status == .failed {
-                    self.showError(message ?? "系统播放器不支持此视频格式。")
+                    self.showError(message ?? String(localized: "系统播放器不支持此视频格式。"))
                 }
             }
         }
@@ -482,7 +482,7 @@ final class VideoPreviewController: NSObject, NSWindowDelegate {
 
     func showError(_ message: String) {
         resetContent()
-        showMessage("无法预览视频\n\(message)\n可使用“下载”保存到 Mac 后打开。", spinning: false)
+        showMessage(String(localized: "无法预览视频\n\(message)\n可使用“下载”保存到 Mac 后打开。"), spinning: false)
     }
 
     private func showMessage(_ message: String, spinning: Bool) {

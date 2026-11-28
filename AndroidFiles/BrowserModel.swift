@@ -4,9 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct FileSort: SortComparator {
-    enum Field: String, CaseIterable {
-        case name = "名称", added = "添加日期", size = "大小", kind = "种类"
-    }
+    enum Field: Hashable, CaseIterable { case name, added, size, kind }
 
     let field: Field
     var order: SortOrder = .forward
@@ -43,7 +41,18 @@ final class BrowserModel: ObservableObject {
     }
 
     struct Transfer {
-        enum Kind: String { case upload = "上传", move = "移动", download = "下载", delete = "删除" }
+        enum Kind: Equatable {
+            case upload, move, download, delete
+
+            var progressTitle: String {
+                switch self {
+                case .upload: String(localized: "正在上传")
+                case .move: String(localized: "正在移动")
+                case .download: String(localized: "正在下载")
+                case .delete: String(localized: "正在删除")
+                }
+            }
+        }
 
         let kind: Kind
         let completed: Int
@@ -67,7 +76,7 @@ final class BrowserModel: ObservableObject {
         var components: [String]
 
         var id: ID { ID(serial: deviceSerial, path: Data(components.joined(separator: "/").utf8)) }
-        var title: String { components.last ?? "内部共享存储" }
+        var title: String { components.last ?? String(localized: "内部共享存储") }
         var path: String { (["/sdcard"] + components).joined(separator: "/") }
 
         func isInside(_ folder: DeviceFolder) -> Bool {
@@ -90,7 +99,7 @@ final class BrowserModel: ObservableObject {
     @Published private(set) var transferSummary: String?
     @Published private(set) var uploadScrollRequest = 0
     @Published var transferError: String?
-    @Published private(set) var transferErrorTitle = "上传详情"
+    @Published private(set) var transferErrorTitle = String(localized: "上传详情")
     @Published private var pendingMove: PendingMove?
     @Published var fileAccessError: String?
     @Published private(set) var isPreviewing = false
@@ -117,7 +126,6 @@ final class BrowserModel: ObservableObject {
     @Published private var renaming = false
     @Published private var creatingFolder = false
     @Published private var choosingDownloadFolder = false
-    private var monitor: Task<Void, Never>?
     private var conflictContinuation: CheckedContinuation<Decision, Never>?
     private var pendingDecision: Decision = .skip
 
@@ -159,30 +167,24 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    func startMonitoring(onConnection: @escaping () -> Void) {
-        guard monitor == nil else { return }
-        monitor = Task { [weak self] in
-            var previous: [AndroidDevice] = []
-            while !Task.isCancelled {
-                do {
-                    guard let self else { return }
-                    let current = try await self.adb.devices()
-                    self.applyDevices(current)
-                    self.connectionError = nil
-                    let arrived = current.filter { device in
-                        guard let old = previous.first(where: { $0.id == device.id }) else { return true }
-                        return device.isReady && !old.isReady
-                    }
-                    for device in arrived where device.isReady {
-                        Task { _ = try? await self.finderProvider.manager(for: device) }
-                    }
-                    previous = current
-                    if !arrived.isEmpty { onConnection() }
-                } catch {
-                    self?.connectionError = error.localizedDescription
+    func monitorDevices() async {
+        var previouslyReady: Set<AndroidDevice.Connection> = []
+        while !Task.isCancelled {
+            do {
+                let current = try await adb.devices()
+                guard !Task.isCancelled else { return }
+                applyDevices(current)
+                connectionError = nil
+                let ready = current.filter(\.isReady)
+                for device in ready where !previouslyReady.contains(device.id) {
+                    Task { _ = try? await finderProvider.manager(for: device) }
                 }
-                try? await Task.sleep(for: .seconds(2))
+                previouslyReady = Set(ready.map(\.id))
+            } catch {
+                guard !Task.isCancelled else { return }
+                connectionError = error.localizedDescription
             }
+            try? await Task.sleep(for: .seconds(2))
         }
     }
 
@@ -237,7 +239,7 @@ final class BrowserModel: ObservableObject {
 
     func openFavorite(_ favorite: FavoriteFolder) {
         guard let device = favoriteDevice(favorite) else {
-            fileAccessError = "请确认设备“\(favorite.deviceName)”已连接并授权，且只有一台可用设备使用序列号 \(favorite.deviceSerial)。"
+            fileAccessError = String(localized: "请确认设备“\(favorite.deviceName)”已连接并授权，且只有一台可用设备使用序列号 \(favorite.deviceSerial)。")
             return
         }
         let destination = DeviceFolder(deviceID: device.id, components: favorite.components)
@@ -289,7 +291,7 @@ final class BrowserModel: ObservableObject {
         }
         preparingFiles = true
         transferSummary = nil
-        fileAccessStatus = "正在打开“\(file.name)”…"
+        fileAccessStatus = String(localized: "正在打开“\(file.name)”…")
         Task {
             defer {
                 preparingFiles = false
@@ -297,7 +299,7 @@ final class BrowserModel: ObservableObject {
             }
             do {
                 guard let url = try await adb.stage([file], from: folder).first, NSWorkspace.shared.open(url) else {
-                    throw ADBError.failed("系统无法打开“\(file.name)”。")
+                    throw ADBError.failed(String(localized: "系统无法打开“\(file.name)”。"))
                 }
             } catch {
                 fileAccessError = error.localizedDescription
@@ -487,8 +489,8 @@ final class BrowserModel: ObservableObject {
         guard canManageItems(ids), let folder, let window = NSApp.keyWindow else { return }
         let items = selectedItems(ids)
         let panel = NSOpenPanel()
-        panel.title = "选择下载保存位置"
-        panel.prompt = "下载"
+        panel.title = String(localized: "选择下载保存位置")
+        panel.prompt = String(localized: "下载")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
@@ -505,7 +507,7 @@ final class BrowserModel: ObservableObject {
         guard let first = items.first else { return }
         transfer = Transfer(kind: .download, completed: 0, total: items.count, name: first.name)
         transferSummary = nil
-        transferErrorTitle = "下载详情"
+        transferErrorTitle = String(localized: "下载详情")
         Task {
             let accessing = destination.startAccessingSecurityScopedResource()
             defer { if accessing { destination.stopAccessingSecurityScopedResource() } }
@@ -517,11 +519,11 @@ final class BrowserModel: ObservableObject {
                     _ = try await adb.download(file, from: source, to: destination)
                     downloaded += 1
                 } catch {
-                    failures.append("\(file.name)：\(error.localizedDescription)")
+                    failures.append(String(localized: "\(file.name)：\(error.localizedDescription)"))
                 }
             }
             transfer = nil
-            transferSummary = "已下载 \(downloaded) 项至“\(destination.lastPathComponent)” · 失败 \(failures.count) 项"
+            transferSummary = String(localized: "已下载 \(downloaded) 项至“\(destination.lastPathComponent)” · 失败 \(failures.count) 项")
             if !failures.isEmpty { transferError = failures.joined(separator: "\n") }
         }
     }
@@ -533,7 +535,7 @@ final class BrowserModel: ObservableObject {
         dismissPreview()
         transfer = Transfer(kind: .delete, completed: 0, total: items.count, name: first.name)
         transferSummary = nil
-        transferErrorTitle = "删除详情"
+        transferErrorTitle = String(localized: "删除详情")
         Task {
             var removed: [String] = []
             var failures: [String] = []
@@ -555,12 +557,12 @@ final class BrowserModel: ObservableObject {
                         if pendingMove?.files.isEmpty == true { pendingMove = nil }
                     }
                 } catch {
-                    failures.append("\(file.name)：\(error.localizedDescription)")
+                    failures.append(String(localized: "\(file.name)：\(error.localizedDescription)"))
                 }
             }
             if !removed.isEmpty { publishFinderChange(in: source, updated: [], removed: removed) }
             transfer = nil
-            transferSummary = "已删除 \(removed.count) 项 · 失败 \(failures.count) 项"
+            transferSummary = String(localized: "已删除 \(removed.count) 项 · 失败 \(failures.count) 项")
             if !failures.isEmpty { transferError = failures.joined(separator: "\n") }
         }
     }
@@ -687,8 +689,8 @@ final class BrowserModel: ObservableObject {
     func chooseFiles() {
         guard canUpload, let folder, let window = NSApp.keyWindow else { return }
         let panel = NSOpenPanel()
-        panel.title = "选择要上传的文件"
-        panel.prompt = "上传"
+        panel.title = String(localized: "选择要上传的文件")
+        panel.prompt = String(localized: "上传")
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         panel.beginSheetModal(for: window) { result in
@@ -729,7 +731,7 @@ final class BrowserModel: ObservableObject {
                     }
                 } catch {
                     failed.append(file)
-                    failures.append("\(file.name)：\(error.localizedDescription)")
+                    failures.append(String(localized: "\(file.name)：\(error.localizedDescription)"))
                 }
             }
             let visible = moved.map { $0.destination }.filter { !$0.name.hasPrefix(".") }
@@ -750,10 +752,10 @@ final class BrowserModel: ObservableObject {
                 pendingMove = !failed.isEmpty && devices.contains { $0.id == queued.source.deviceID && $0.isReady }
                     ? PendingMove(source: queued.source, files: failed) : nil
                 transfer = nil
-                transferSummary = "已移动 \(moved.count) 项 · 跳过 \(skipped) 项 · 失败 \(failed.count) 项"
+                transferSummary = String(localized: "已移动 \(moved.count) 项 · 跳过 \(skipped) 项 · 失败 \(failed.count) 项")
             }
             if !failures.isEmpty {
-                transferErrorTitle = "移动详情"
+                transferErrorTitle = String(localized: "移动详情")
                 transferError = failures.joined(separator: "\n")
             }
         }
@@ -761,9 +763,9 @@ final class BrowserModel: ObservableObject {
 
     private func beginUpload(_ urls: [URL], to target: DeviceFolder, unreadableCount: Int = 0) {
         guard transfer == nil else { return }
-        transferErrorTitle = "上传详情"
+        transferErrorTitle = String(localized: "上传详情")
         guard !urls.isEmpty else {
-            transferError = "无法读取拖入的文件。"
+            transferError = String(localized: "无法读取拖入的文件。")
             return
         }
         transfer = Transfer(kind: .upload, completed: 0, total: urls.count, name: urls[0].lastPathComponent)
@@ -772,7 +774,7 @@ final class BrowserModel: ObservableObject {
             var uploaded: [AndroidFile] = []
             var skipped = 0
             var failed = unreadableCount
-            var failures = unreadableCount == 0 ? [] : ["\(unreadableCount) 个拖入的项目无法读取。"]
+            var failures = unreadableCount == 0 ? [] : [String(localized: "\(unreadableCount) 个拖入的项目无法读取。")]
             for (index, url) in urls.enumerated() {
                 transfer = Transfer(kind: .upload, completed: index, total: urls.count, name: url.lastPathComponent)
                 do {
@@ -783,7 +785,7 @@ final class BrowserModel: ObservableObject {
                     }
                 } catch {
                     failed += 1
-                    failures.append("\(url.lastPathComponent)：\(error.localizedDescription)")
+                    failures.append(String(localized: "\(url.lastPathComponent)：\(error.localizedDescription)"))
                 }
             }
             let visible = uploaded.filter { !$0.name.hasPrefix(".") }
@@ -805,8 +807,8 @@ final class BrowserModel: ObservableObject {
                     uploadScrollRequest &+= 1
                 }
                 transfer = nil
-                let hiddenMessage = hidden > 0 ? "（含 \(hidden) 个隐藏项目）" : ""
-                transferSummary = "已上传 \(uploaded.count) 项\(hiddenMessage) · 跳过 \(skipped) 项 · 失败 \(failed) 项"
+                let hiddenMessage = hidden > 0 ? String(localized: "（含 \(hidden) 个隐藏项目）") : ""
+                transferSummary = String(localized: "已上传 \(uploaded.count) 项\(hiddenMessage) · 跳过 \(skipped) 项 · 失败 \(failed) 项")
             }
             if !failures.isEmpty { transferError = failures.joined(separator: "\n") }
         }
