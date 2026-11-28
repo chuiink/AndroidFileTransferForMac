@@ -390,6 +390,9 @@ final class BrowserModel: ObservableObject {
     }
 
     private func show(_ destination: DeviceFolder?) {
+        if destination != folder, sortOrder.contains(where: { $0.field == .added }) {
+            sortOrder = [FileSort(field: .name)]
+        }
         folder = destination
         dismissPreview()
         if !preparingFiles { fileAccessStatus = nil }
