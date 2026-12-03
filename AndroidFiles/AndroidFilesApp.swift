@@ -1,8 +1,10 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 @main
 struct AndroidFilesApp: App {
+    @NSApplicationDelegateAdaptor(TransferNotificationDelegate.self) private var notificationDelegate
     @StateObject private var model = BrowserModel()
     @Environment(\.openWindow) private var openWindow
 
@@ -26,6 +28,30 @@ struct AndroidFilesApp: App {
         { [openWindow] in
             openWindow(id: BrowserWindow.id, value: BrowserWindow.browser)
             NSApp.activate()
+        }
+    }
+}
+
+final class TransferNotificationDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list]
+    }
+
+    static func post(title: String, files: Int, size: String?) {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            let total = size ?? String(localized: "大小未知")
+            content.body = String(localized: "成功传输 \(files) 个文件 · \(total)")
+            let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            try? await center.add(request)
         }
     }
 }

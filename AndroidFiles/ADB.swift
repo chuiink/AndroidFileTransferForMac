@@ -111,6 +111,17 @@ enum ADBError: LocalizedError {
 struct ADB: Sendable {
     enum Destination: String, Sendable { case missing, file, other }
     enum FilePlacement: Sendable { case placed(name: String), conflict(Destination) }
+    typealias ByteProgress = @MainActor @Sendable (Int64) -> Void
+
+    struct TransferSize: Sendable {
+        var files = 0
+        var bytes: Int64 = 0
+
+        static func += (total: inout Self, item: Self) {
+            total.files += item.files
+            total.bytes += item.bytes
+        }
+    }
 
     func devices() async throws -> [AndroidDevice] {
         let data = try await run(["devices", "-l"])
@@ -126,6 +137,16 @@ struct ADB: Sendable {
             let connection = AndroidDevice.Connection(serial: String(fields[0]), transportID: transportID)
             return AndroidDevice(id: connection, state: state, model: model)
         }
+    }
+
+    func availableStorageBytes(on device: AndroidDevice.Connection) async throws -> Int64 {
+        let data = try await shell("LC_ALL=C df -Pk /sdcard", on: device)
+        let rows = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
+        guard rows.count == 2 else { throw ADBError.invalidListing }
+        let columns = rows[1].split(whereSeparator: \.isWhitespace)
+        guard columns.count >= 6, columns[4].hasSuffix("%"), let blocks = Int64(columns[3]),
+              blocks >= 0, blocks <= Int64.max / 1024 else { throw ADBError.invalidListing }
+        return blocks * 1024
     }
 
     func contents(of folder: DeviceFolder) async throws -> [AndroidFile] {
@@ -287,7 +308,46 @@ struct ADB: Sendable {
         }
     }
 
-    func download(_ file: AndroidFile, from folder: DeviceFolder, to directory: URL) async throws -> URL {
+    func downloadSize(_ file: AndroidFile, in folder: DeviceFolder) async throws -> TransferSize {
+        if file.kind == .file, let size = file.size { return TransferSize(files: 1, bytes: size) }
+        guard Self.isValidName(file.name) else { throw ADBError.invalidName }
+        let path = Self.quote(folder.child(file.name).path)
+        let command = file.kind == .folder
+            ? "[ -d \(path) ] && [ ! -L \(path) ] && find -L \(path) -type f -exec stat -L -c %s {} +"
+            : "stat -c %s \(path)"
+        let data = try await shell(command, on: folder.deviceID)
+        var size = TransferSize()
+        for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
+            guard let bytes = Int64(line), bytes >= 0 else { throw ADBError.invalidListing }
+            size += TransferSize(files: 1, bytes: bytes)
+        }
+        return size
+    }
+
+    private static func localTransferSize(at url: URL) -> TransferSize? {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .fileSizeKey]
+        guard let root = try? url.resourceValues(forKeys: keys) else { return nil }
+        if root.isRegularFile == true, let bytes = root.fileSize {
+            return TransferSize(files: 1, bytes: Int64(bytes))
+        }
+        var readFailed = false
+        guard root.isDirectory == true,
+              let children = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys), errorHandler: { _, _ in
+                  readFailed = true
+                  return false
+              }) else { return nil }
+        var size = TransferSize()
+        for case let child as URL in children {
+            guard !Task.isCancelled, let values = try? child.resourceValues(forKeys: keys) else { return nil }
+            if values.isRegularFile == true, let bytes = values.fileSize {
+                size += TransferSize(files: 1, bytes: Int64(bytes))
+            }
+        }
+        return readFailed ? nil : size
+    }
+
+    func download(_ file: AndroidFile, from folder: DeviceFolder, to directory: URL,
+                  progress: @escaping ByteProgress) async throws -> TransferSize? {
         guard Self.isValidName(file.name), file.kind == .file || file.kind == .folder else {
             throw ADBError.invalidName
         }
@@ -296,11 +356,15 @@ struct ADB: Sendable {
         try manager.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: stage) }
         let payload = stage.appending(component: file.name)
-        _ = try await run(folder.deviceID.arguments + ["pull", "-a", folder.child(file.name).path, payload.path])
+        try await runTransfer(folder.deviceID.arguments + ["pull", "-a", folder.child(file.name).path, payload.path],
+                              progress: progress) {
+            Self.localTransferSize(at: payload)?.bytes
+        }
         try Task.checkCancellation()
         guard manager.fileExists(atPath: payload.path) else {
             throw ADBError.failed(String(localized: "未能下载“\(file.name)”。"))
         }
+        let size = await Task.detached(priority: .utility) { Self.localTransferSize(at: payload) }.value
         let ext = file.kind == .file ? (file.name as NSString).pathExtension : ""
         let stem = ext.isEmpty ? file.name : (file.name as NSString).deletingPathExtension
         var number = 1
@@ -323,7 +387,7 @@ struct ADB: Sendable {
                 }
                 throw error
             }
-            return destination
+            return size
         }
     }
 
@@ -432,7 +496,8 @@ struct ADB: Sendable {
         return state
     }
 
-    func upload(_ localURL: URL, named name: String, to folder: DeviceFolder, replacing: Bool) async throws -> FilePlacement {
+    func upload(_ localURL: URL, named name: String, to folder: DeviceFolder, replacing: Bool,
+                progress: @escaping ByteProgress) async throws -> FilePlacement {
         guard Self.isValidName(name) else { throw ADBError.invalidName }
         guard localURL.isFileURL, try localURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw ADBError.unsupportedLocalFile
@@ -444,7 +509,10 @@ struct ADB: Sendable {
         let cleanup = "rm -f \(Self.quote(payload)); rmdir \(Self.quote(staging))"
         let result: FilePlacement
         do {
-            _ = try await run(folder.deviceID.arguments + ["push", localURL.path, payload])
+            try await runTransfer(folder.deviceID.arguments + ["push", localURL.path, payload], progress: progress) {
+                let data = try? await shell("stat -c %s \(Self.quote(payload))", on: folder.deviceID)
+                return data.flatMap { Int64(String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) }
+            }
             result = try await placeFile(at: payload, named: name, in: folder, replacing: replacing, requireSameStorage: false)
         } catch {
             _ = try? await shell(cleanup, on: folder.deviceID)
@@ -539,6 +607,26 @@ struct ADB: Sendable {
 
     private func shell(_ script: String, on deviceID: AndroidDevice.Connection) async throws -> Data {
         try await run(deviceID.arguments + ["shell", "-n", "-T", script])
+    }
+
+    private func runTransfer(_ arguments: [String], progress: @escaping ByteProgress,
+                             measure: @escaping @Sendable () async -> Int64?) async throws {
+        // ADB may buffer progress when stdout is a pipe. The staging payload grows with the transfer.
+        let monitor = Task.detached(priority: .utility) {
+            var lastSize: Int64 = 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(750)) }
+                catch { return }
+                if let size = await measure(), size > lastSize {
+                    lastSize = size
+                    await MainActor.run {
+                        if !Task.isCancelled { progress(size) }
+                    }
+                }
+            }
+        }
+        defer { monitor.cancel() }
+        _ = try await run(arguments)
     }
 
     private func run(_ arguments: [String]) async throws -> Data {

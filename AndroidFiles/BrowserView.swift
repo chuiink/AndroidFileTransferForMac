@@ -100,7 +100,13 @@ struct BrowserView: View {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(device.name).lineLimit(1)
-                                if !device.isReady {
+                                if device.isReady, let bytes = model.availableStorageBytes[device.id] {
+                                    let gigabytes = (Double(bytes) / 1_000_000_000).formatted(.number.precision(.fractionLength(2)))
+                                    Text(String(localized: "剩余 \(gigabytes) GB"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                } else if !device.isReady {
                                     Text(device.status).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
@@ -341,6 +347,20 @@ struct BrowserView: View {
             if !ids.isEmpty {
                 Button("打开", systemImage: "arrow.up.forward.app") { model.open(ids) }
                     .disabled(!model.canOpen(ids))
+                if let applications = model.applicationsForOpening(ids) {
+                    Menu("打开方式") {
+                        if applications.isEmpty {
+                            Button("没有可用的应用") {}
+                                .disabled(true)
+                        }
+                        ForEach(applications, id: \.self) { application in
+                            Button(FileManager.default.displayName(atPath: application.path)) {
+                                model.open(ids, with: application)
+                            }
+                        }
+                    }
+                    .disabled(!model.canOpen(ids))
+                }
                 Button("下载…", systemImage: "square.and.arrow.down") { model.chooseDownloadLocation(for: ids) }
                     .disabled(renameID != nil || !model.canManageItems(ids))
                 Button("重命名", systemImage: "pencil") { _ = beginRename(ids) }
@@ -458,12 +478,15 @@ struct BrowserView: View {
                  : String(localized: "\(count) 项"))
             Spacer(minLength: 8)
             if let transfer = model.transfer {
-                ProgressView(value: Double(transfer.completed), total: Double(transfer.total))
-                    .progressViewStyle(.linear)
-                    .frame(width: 85)
-                    .accessibilityLabel("批次传输进度")
-                Text("\(transfer.kind.progressTitle) \(transfer.completed + 1)/\(transfer.total) · \(transfer.name)")
-                    .lineLimit(1).truncationMode(.middle)
+                if transfer.showsByteProgress {
+                    transferStatus(transfer)
+                } else {
+                    ProgressView(value: Double(transfer.completed), total: Double(transfer.total))
+                        .progressViewStyle(.linear)
+                        .frame(width: 85)
+                        .accessibilityLabel("批次传输进度")
+                    transferItem(transfer)
+                }
             } else if model.receivingFiles {
                 Text("正在读取待上传的文件…")
             } else if let summary = model.transferSummary, !model.preparingFiles {
@@ -482,6 +505,41 @@ struct BrowserView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.bar)
+    }
+
+    private func transferStatus(_ transfer: BrowserModel.Transfer) -> some View {
+        let totalBytes = transfer.totalBytes.map { max($0, transfer.transferredBytes) }
+        let transferred = BrowserModel.Transfer.formattedSize(transfer.transferredBytes)
+        let total = totalBytes.map(BrowserModel.Transfer.formattedSize) ?? String(localized: "—")
+        return VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 12) {
+                transferItem(transfer)
+                Text(String(localized: "已传输 \(transferred) / \(total)"))
+                    .monospacedDigit()
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            Group {
+                if let totalBytes, totalBytes > 0 {
+                    ProgressView(value: Double(transfer.transferredBytes), total: Double(totalBytes))
+                } else if totalBytes == nil {
+                    ProgressView()
+                } else {
+                    ProgressView(value: Double(transfer.completed), total: Double(transfer.total))
+                }
+            }
+            .progressViewStyle(.linear)
+            .controlSize(.small)
+            .accessibilityLabel("批次传输进度")
+        }
+        .frame(maxWidth: 420, alignment: .trailing)
+    }
+
+    private func transferItem(_ transfer: BrowserModel.Transfer) -> some View {
+        let title = transfer.kind.progressTitle
+        let current = transfer.completed + 1
+        return Text(String(localized: "\(title) \(current)/\(transfer.total) · \(transfer.name)"))
+            .lineLimit(1)
+            .truncationMode(.middle)
     }
 }
 

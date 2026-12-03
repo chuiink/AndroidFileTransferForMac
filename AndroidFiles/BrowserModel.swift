@@ -58,6 +58,26 @@ final class BrowserModel: ObservableObject {
         let completed: Int
         let total: Int
         let name: String
+        var totalBytes: Int64? = nil
+        var transferredBytes: Int64 = 0
+
+        var showsByteProgress: Bool { kind == .upload || kind == .download }
+
+        static func formattedSize(_ bytes: Int64) -> String {
+            let gigabytes = bytes >= 1_000_000_000
+            let value = Double(bytes) / (gigabytes ? 1_000_000_000 : 1_000_000)
+            let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2))
+            if bytes > 0, value < 0.01 {
+                return String(localized: "< \(0.01.formatted(format)) MB")
+            }
+            let amount = value.formatted(format)
+            return gigabytes ? String(localized: "\(amount) GB") : String(localized: "\(amount) MB")
+        }
+
+        static func batchSize(_ sizes: [Int64?]) -> Int64? {
+            let knownSizes = sizes.compactMap { $0 }
+            return knownSizes.count == sizes.count ? knownSizes.reduce(0, +) : nil
+        }
     }
 
     private struct PendingMove {
@@ -89,6 +109,7 @@ final class BrowserModel: ObservableObject {
     private let adb = ADB()
     private let finderProvider = FinderProvider()
     @Published private(set) var devices: [AndroidDevice] = []
+    @Published private(set) var availableStorageBytes: [AndroidDevice.Connection: Int64] = [:]
     @Published private(set) var favorites: [FavoriteFolder] = []
     @Published private(set) var folder: DeviceFolder?
     @Published private(set) var listingError: String?
@@ -128,6 +149,7 @@ final class BrowserModel: ObservableObject {
     private var filesByID: [AndroidFile.ID: AndroidFile] = [:]
     private var forwardHistory: [DeviceFolder] = []
     private var listingTask: Task<Void, Never>?
+    private var storageQueries: [AndroidDevice.Connection: Task<Void, Never>] = [:]
     private enum FileChange {
         case remove, upsert(AndroidFile)
     }
@@ -190,6 +212,7 @@ final class BrowserModel: ObservableObject {
 
     func monitorDevices() async {
         var previouslyReady: Set<AndroidDevice.Connection> = []
+        var nextStorageRefresh = ContinuousClock.now
         while !Task.isCancelled {
             do {
                 let current = try await adb.devices()
@@ -200,6 +223,11 @@ final class BrowserModel: ObservableObject {
                 for device in ready where !previouslyReady.contains(device.id) {
                     Task { _ = try? await finderProvider.manager(for: device) }
                 }
+                let now = ContinuousClock.now
+                for device in ready where now >= nextStorageRefresh || !previouslyReady.contains(device.id) {
+                    refreshAvailableStorage(for: device.id)
+                }
+                if now >= nextStorageRefresh { nextStorageRefresh = now + .seconds(30) }
                 previouslyReady = Set(ready.map(\.id))
             } catch {
                 guard !Task.isCancelled else { return }
@@ -210,7 +238,15 @@ final class BrowserModel: ObservableObject {
     }
 
     private func applyDevices(_ current: [AndroidDevice]) {
-        if devices != current { devices = current }
+        if devices != current {
+            devices = current
+            let ready = Set(current.filter(\.isReady).map(\.id))
+            for id in Array(storageQueries.keys) where !ready.contains(id) {
+                storageQueries.removeValue(forKey: id)?.cancel()
+            }
+            let connectedStorage = availableStorageBytes.filter { ready.contains($0.key) }
+            if connectedStorage != availableStorageBytes { availableStorageBytes = connectedStorage }
+        }
         if let pendingMove, transfer?.kind != .move,
            !current.contains(where: { $0.id == pendingMove.source.deviceID && $0.isReady }) {
             self.pendingMove = nil
@@ -218,6 +254,20 @@ final class BrowserModel: ObservableObject {
         if let folder, current.contains(where: { $0.id == folder.deviceID && $0.isReady }) { return }
         let root = current.first(where: \.isReady).map { DeviceFolder(deviceID: $0.id) }
         if root != folder { resetNavigation(to: root) }
+    }
+
+    private func refreshAvailableStorage(for id: AndroidDevice.Connection, afterMutation: Bool = false) {
+        guard devices.contains(where: { $0.id == id && $0.isReady }) else { return }
+        if let query = storageQueries[id] {
+            guard afterMutation else { return }
+            query.cancel()
+        }
+        storageQueries[id] = Task { [weak self, adb] in
+            let bytes = try? await adb.availableStorageBytes(on: id)
+            guard let self, !Task.isCancelled else { return }
+            storageQueries[id] = nil
+            if let bytes, availableStorageBytes[id] != bytes { availableStorageBytes[id] = bytes }
+        }
     }
 
     func selectDevice(_ id: AndroidDevice.Connection?) {
@@ -305,10 +355,22 @@ final class BrowserModel: ObservableObject {
         return item.kind == .folder || !preparingFiles
     }
 
-    func open(_ ids: Set<AndroidFile.ID>) {
+    func applicationsForOpening(_ ids: Set<AndroidFile.ID>) -> [URL]? {
+        guard let file = singleItem(ids), file.kind == .file else { return nil }
+        let fileExtension = (file.name as NSString).pathExtension.lowercased()
+        let contentType = UTType(filenameExtension: fileExtension) ?? .data
+        return NSWorkspace.shared.urlsForApplications(toOpen: contentType)
+    }
+
+    func open(_ ids: Set<AndroidFile.ID>, with applicationURL: URL? = nil) {
         guard canOpen(ids), let folder, let file = singleItem(ids) else { return }
         if file.kind == .folder {
-            navigate(to: folder.child(file.name))
+            if applicationURL == nil { navigate(to: folder.child(file.name)) }
+            return
+        }
+        if applicationURL == nil, VideoPreviewSource.shouldStream(file) {
+            selection = [file.id]
+            loadPreview(file, in: folder)
             return
         }
         preparingFiles = true
@@ -320,7 +382,13 @@ final class BrowserModel: ObservableObject {
                 fileAccessStatus = nil
             }
             do {
-                guard let url = try await adb.stage([file], from: folder).first, NSWorkspace.shared.open(url) else {
+                guard let url = try await adb.stage([file], from: folder).first else {
+                    throw ADBError.failed(String(localized: "系统无法打开“\(file.name)”。"))
+                }
+                let workspace = NSWorkspace.shared
+                if let applicationURL {
+                    _ = try await workspace.open([url], withApplicationAt: applicationURL, configuration: .init())
+                } else if !workspace.open(url) {
                     throw ADBError.failed(String(localized: "系统无法打开“\(file.name)”。"))
                 }
             } catch {
@@ -536,12 +604,29 @@ final class BrowserModel: ObservableObject {
         Task {
             let accessing = destination.startAccessingSecurityScopedResource()
             defer { if accessing { destination.stopAccessingSecurityScopedResource() } }
+            var sizes: [ADB.TransferSize?] = []
+            for file in items {
+                sizes.append(try? await adb.downloadSize(file, in: source))
+            }
+            let totalBytes = Transfer.batchSize(sizes.map { $0?.bytes })
             var downloaded = 0
+            var downloadedSize = ADB.TransferSize()
+            var hasUnknownSize = false
             var failures: [String] = []
             for (index, file) in items.enumerated() {
-                transfer = Transfer(kind: .download, completed: index, total: items.count, name: file.name)
+                let completedBytes = downloadedSize.bytes
+                transfer = Transfer(kind: .download, completed: index, total: items.count, name: file.name,
+                                    totalBytes: totalBytes, transferredBytes: completedBytes)
                 do {
-                    _ = try await adb.download(file, from: source, to: destination)
+                    let size = try await adb.download(file, from: source, to: destination) { bytes in
+                        self.transfer?.transferredBytes = completedBytes + bytes
+                    }
+                    if let size = size ?? sizes[index] {
+                        downloadedSize += size
+                    } else {
+                        if file.kind == .file { downloadedSize.files += 1 }
+                        hasUnknownSize = true
+                    }
                     downloaded += 1
                 } catch {
                     failures.append(String(localized: "\(file.name)：\(error.localizedDescription)"))
@@ -550,6 +635,10 @@ final class BrowserModel: ObservableObject {
             transfer = nil
             transferSummary = String(localized: "已下载 \(downloaded) 项至“\(destination.lastPathComponent)” · 失败 \(failures.count) 项")
             if !failures.isEmpty { transferError = failures.joined(separator: "\n") }
+            if downloaded > 0 {
+                TransferNotificationDelegate.post(title: String(localized: "下载完成"), files: downloadedSize.files,
+                                                  size: hasUnknownSize ? nil : Transfer.formattedSize(downloadedSize.bytes))
+            }
         }
     }
 
@@ -586,6 +675,7 @@ final class BrowserModel: ObservableObject {
                 }
             }
             if !removed.isEmpty { publishFinderChange(in: source, updated: [], removed: removed) }
+            refreshAvailableStorage(for: source.deviceID, afterMutation: true)
             transfer = nil
             transferSummary = String(localized: "已删除 \(removed.count) 项 · 失败 \(failures.count) 项")
             if !failures.isEmpty { transferError = failures.joined(separator: "\n") }
@@ -762,6 +852,7 @@ final class BrowserModel: ObservableObject {
             let visible = moved.map { $0.destination }.filter { !$0.name.hasPrefix(".") }
             if !moved.isEmpty { publishFinderChange(in: queued.source, updated: [], removed: moved.map { $0.original.name }) }
             if !visible.isEmpty { publishFinderChange(in: target, updated: visible.map(\.name)) }
+            if !moved.isEmpty { refreshAvailableStorage(for: target.deviceID, afterMutation: true) }
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
@@ -796,15 +887,38 @@ final class BrowserModel: ObservableObject {
         transfer = Transfer(kind: .upload, completed: 0, total: urls.count, name: urls[0].lastPathComponent)
         transferSummary = nil
         Task {
+            let sizes: [Result<Int64?, Error>] = await Task.detached(priority: .utility) {
+                urls.map { url in
+                    Result {
+                        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                        guard values.isRegularFile == true else { throw ADBError.unsupportedLocalFile }
+                        return values.fileSize.map { Int64($0) }
+                    }
+                }
+            }.value
+            let totalBytes = Transfer.batchSize(sizes.map { try? $0.get() })
             var uploaded: [AndroidFile] = []
+            var uploadedBytes: Int64 = 0
+            var hasUnknownSize = false
             var skipped = 0
             var failed = unreadableCount
             var failures = unreadableCount == 0 ? [] : [String(localized: "\(unreadableCount) 个拖入的项目无法读取。")]
             for (index, url) in urls.enumerated() {
-                transfer = Transfer(kind: .upload, completed: index, total: urls.count, name: url.lastPathComponent)
+                let completedBytes = uploadedBytes
+                transfer = Transfer(kind: .upload, completed: index, total: urls.count, name: url.lastPathComponent,
+                                    totalBytes: totalBytes, transferredBytes: completedBytes)
                 do {
-                    if let file = try await upload(url, to: target) {
-                        uploaded.append(file)
+                    let size = try sizes[index].get()
+                    let name = try await resolvePlacement(named: url.lastPathComponent, in: target) { name, replacing in
+                        self.transfer?.transferredBytes = completedBytes
+                        return try await self.adb.upload(url, named: name, to: target, replacing: replacing) { bytes in
+                            self.transfer?.transferredBytes = completedBytes + bytes
+                        }
+                    }
+                    if let name {
+                        uploaded.append(AndroidFile(name: name, kind: .file, size: size, added: Date()))
+                        uploadedBytes += size ?? 0
+                        hasUnknownSize = hasUnknownSize || size == nil
                     } else {
                         skipped += 1
                     }
@@ -815,6 +929,7 @@ final class BrowserModel: ObservableObject {
             }
             let visible = uploaded.filter { !$0.name.hasPrefix(".") }
             if !visible.isEmpty { publishFinderChange(in: target, updated: visible.map(\.name)) }
+            refreshAvailableStorage(for: target.deviceID, afterMutation: true)
             let hidden = uploaded.count - visible.count
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
@@ -836,18 +951,11 @@ final class BrowserModel: ObservableObject {
                 transferSummary = String(localized: "已上传 \(uploaded.count) 项\(hiddenMessage) · 跳过 \(skipped) 项 · 失败 \(failed) 项")
             }
             if !failures.isEmpty { transferError = failures.joined(separator: "\n") }
+            if !uploaded.isEmpty {
+                TransferNotificationDelegate.post(title: String(localized: "上传完成"), files: uploaded.count,
+                                                  size: hasUnknownSize ? nil : Transfer.formattedSize(uploadedBytes))
+            }
         }
-    }
-
-    private func upload(_ url: URL, to target: DeviceFolder) async throws -> AndroidFile? {
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard values.isRegularFile == true else {
-            throw ADBError.unsupportedLocalFile
-        }
-        guard let name = try await resolvePlacement(named: url.lastPathComponent, in: target, placing: { name, replacing in
-            try await self.adb.upload(url, named: name, to: target, replacing: replacing)
-        }) else { return nil }
-        return AndroidFile(name: name, kind: .file, size: values.fileSize.map { Int64($0) }, added: Date())
     }
 
     private func resolvePlacement(named originalName: String, in target: DeviceFolder,
