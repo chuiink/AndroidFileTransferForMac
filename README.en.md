@@ -6,11 +6,11 @@ Android File Transfer for Mac is a native macOS app for managing files on Androi
 
 The app pairs a modern interface with familiar Finder workflows. You can also access an Android device’s shared storage directly in Finder through File Provider. The app supports Quick Look, video streaming, and moving files between folders on the device.
 
-ADB is installed separately. Install it with Homebrew before using the app. This early release may contain bugs. Please [report any you find](https://github.com/chuiink/AndroidFileTransferForMac/issues).
+ADB is installed separately. Install it with Homebrew before using the app.
 
 The DMG has yet to be verified. If it fails to open, you can download the source code and build the app yourself.
 
-This is a vibe-coded project, and the English interface is machine-translated. You can fork the project to add features, suggest improvements, or give it a star if you find it useful.
+This is a vibe-coded project, and the English interface is machine-translated. You can fork the project to add features, or give it a star if you find it useful.
 
 ## App Preview
 
